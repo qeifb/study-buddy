@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>学伴答疑 · 网页助手</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div id="update-banner" class="update-banner" hidden>
+    <div id="update-banner-text" class="update-banner-text">扩展已更新，已打开的页面请刷新后生效。</div>
+    <div class="update-banner-actions">
+      <button id="btn-update-reload" class="btn primary" type="button">刷新当前页面</button>
+      <button id="btn-update-dismiss" class="btn ghost" type="button">知道了</button>
+    </div>
+  </div>
+  <header class="top">
+    <div class="brand">
+      <img class="logo" src="icons/icon48.png" alt="">
+      <div>
+        <div class="title">学伴答疑 · 网页助手</div>
+        <div class="sub">连接本机应用，针对当前网页提问</div>
+      </div>
+    </div>
+    <button id="btn-refresh" class="btn ghost" type="button">刷新连接</button>
+  </header>
+
+  <section class="card status-card">
+    <div class="status-line">
+      <span id="status-dot" class="dot"></span>
+      <span id="status-text">正在连接本机应用…</span>
+    </div>
+    <div class="meta-row">
+      <span id="meta-port">端口：—</span>
+      <span id="meta-version">版本：—</span>
+      <span id="meta-instance">实例：—</span>
+    </div>
+    <div class="port-row">
+      <label for="port-input">应用端口</label>
+      <input id="port-input" type="number" min="1" max="65535" placeholder="39516">
+      <button id="btn-save-port" class="btn" type="button">保存并重连</button>
+    </div>
+    <div id="status-detail" class="detail">等待握手…</div>
+  </section>
+
+  <section class="card">
+    <div class="section-title">当前网页</div>
+    <div id="page-title" class="page-title">—</div>
+    <div id="page-url" class="page-url">—</div>
+    <div id="page-info" class="detail">正在读取页面正文…</div>
+    <div id="precheck-info" class="detail">静默预检：等待…</div>
+  </section>
+
+  <section class="card">
+    <div class="section-title">所有网页视频概览</div>
+    <div id="tabs-total" class="detail">正在统计所有标签页的视频资源…</div>
+    <div id="tabs-list" class="res-list"></div>
+  </section>
+
+  <section class="card">
+    <div class="section-title">其他网站答疑</div>
+    <div id="weba-hint" class="detail">开启后，任意网页都会出现「学伴答疑」面板，可截图提问；学习通页面始终常驻。</div>
+    <div class="ask-row">
+      <button id="btn-web-access" class="btn" type="button">其他网站面板已开启（点击关闭）</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="section-title">网页面板 · 自动识别</div>
+    <div id="auto-hint" class="detail">自动识别默认关闭；关闭时不会自动截图，只有你主动提问且正文抓取不全时才截图兜底。</div>
+    <div class="ask-row">
+      <button id="btn-auto-recog" class="btn" type="button">自动识别：已关闭（点击开启）</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="section-title">视频资源嗅探</div>
+    <div id="sniff-info" class="detail">正在嗅探当前页面视频资源…</div>
+    <div id="sniff-list" class="res-list"></div>
+    <div class="ask-row">
+      <button id="btn-sniff-refresh" class="btn" type="button">重新嗅探</button>
+      <span id="sniff-status" class="detail"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="section-title">网页答疑</div>
+    <textarea id="question" rows="3" placeholder="输入问题，例如：这个页面讲了什么？/ 这道题选什么？"></textarea>
+    <div class="ask-row">
+      <button id="btn-ask" class="btn primary" type="button">发送提问</button>
+      <span id="ask-status" class="detail"></span>
+    </div>
+    <pre id="answer" class="answer" hidden></pre>
+  </section>
+
+  <footer class="foot">
+    <span id="foot-ver">扩展 v1.1.0 · 仅连接 127.0.0.1 本机服务</span>
+    <span id="foot-job">最近任务：—</span>
+  </footer>
+  <script src="popup.js"></script>
+</body>
+</html>

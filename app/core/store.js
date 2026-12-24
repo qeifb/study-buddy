@@ -1,181 +1,345 @@
-/**
- * 本地存储：对话、消息、抓取记录全部落地成 JSON，不联网也不同步。
- *
- * 用户的界面要求（docx 原话）：
- *   「左边新建对话和对话保留区域可以模仿照搬，方便学生用户寻找历史课程对话内容」
- *   「第一次新建对话肯定是显示默认名『新对话』，等用户真实使用其抓取课程内容时，再把对话名称自动更改成网课课程名」
- */
+'use strict'
+
+// B02 会话与消息持久化（§3.1）：
+// - 唯一会话库 <DATA_DIR>/chats.json，每次变更整份 JSON 写临时文件再 rename
+// - 损坏文件保护（D-07）：备份 chats.json.corrupt-<ts>.bak、保留原文件、拒绝写入
+// - 原图存储 data/chat-images/<chatId>/<at>.<ext>
+
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
+const paths = require('./paths')
 
-/**
- * 数据目录由 core/paths.js 统一解析（<root>\data）。
- *
- * 以前用「%LOCALAPPDATA% 写不进就退 app\_data」的探测式选择，
- * 结果是同一台机器上两套 chats.json 并存、用户找不到自己的会话。
- * 现在只有一个确定位置；沙箱里启动时 paths.js 自己会退到 app\_data。
- */
-const { DATA_DIR } = require('./paths')
-
+const DATA_DIR = paths.getDataDir()
 const FILE = path.join(DATA_DIR, 'chats.json')
+const IMAGE_DIR = path.join(DATA_DIR, 'chat-images')
+const APP_DATA = process.env.APPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Roaming')
+const LEGACY_FILE = path.join(APP_DATA, 'study-buddy', 'study-buddy', 'chats.json')
 
-/** 旧版位置（Roaming），用于首次迁移 */
-const LEGACY_FILE = path.join(
-  process.env.APPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Roaming'),
-  'study-buddy', 'study-buddy', 'chats.json',
-)
+let logWriter = null
+let corruptInfo = null
+
+function setLogWriter(fn) {
+  logWriter = typeof fn === 'function' ? fn : null
+}
+
+function log(moduleName, text) {
+  if (!logWriter) return
+  try { logWriter(moduleName, text) } catch {}
+}
+
+function now() {
+  return Date.now()
+}
+
+function uid() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  return `${now()}-${Math.random().toString(16).slice(2)}`
+}
 
 function ensure() {
-  try { fs.mkdirSync(DATA_DIR, { recursive: true }) } catch { /* ignore */ }
+  try { fs.mkdirSync(DATA_DIR, { recursive: true }) } catch {}
 }
 
-function readAll() {
-  ensure()
-  try {
-    const raw = fs.readFileSync(FILE, 'utf8')
-    const j = JSON.parse(raw)
-    if (j && Array.isArray(j.chats)) return j
-  } catch { /* 首次运行或损坏，试旧位置 */ }
-
-  // 兼容迁移：旧版在 Roaming，读到就搬到新位置
-  try {
-    const raw = fs.readFileSync(LEGACY_FILE, 'utf8')
-    const j = JSON.parse(raw)
-    if (j && Array.isArray(j.chats)) {
-      try { writeAll(j) } catch { /* ignore */ }
-      return j
-    }
-  } catch { /* 都没有 */ }
-
-  return { version: 1, chats: [] }
+function sleepBusy(ms) {
+  const end = Date.now() + Math.max(0, Number(ms) || 0)
+  while (Date.now() < end) {}
 }
 
-/**
- * 原子写入：先写 .tmp 再 rename。
- *
- * 2026-10-21 遇到过 `EPERM: open chats.json.tmp`——根因是两个应用实例同时跑，
- * 抢同一个 tmp 文件。除了加单实例锁，这里也加重试兜底：
- * ①tmp 文件名带 pid，避免多实例撞同一个文件；②失败重试几次。
- */
+function corruptStamp() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+}
+
+function backupCorrupt() {
+  const backup = `${FILE}.corrupt-${corruptStamp()}.bak`
+  try {
+    if (!fs.existsSync(backup)) fs.copyFileSync(FILE, backup)
+  } catch (err) {
+    log('chats', `损坏会话文件备份失败：${err && err.message ? err.message : err}`)
+  }
+  return backup
+}
+
 function writeAll(db) {
   ensure()
-  const pid = process.pid || 0
-  const tmp = `${FILE}.${pid}.tmp`
   const text = JSON.stringify(db, null, 2)
-
+  const tmp = `${FILE}.${process.pid}.tmp`
   let lastErr = null
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       fs.writeFileSync(tmp, text, 'utf8')
       fs.renameSync(tmp, FILE)
-      return
-    } catch (e) {
-      lastErr = e
-      // 清理残留，退避重试
-      try { fs.rmSync(tmp, { force: true }) } catch { /* ignore */ }
-      const wait = 20 * (attempt + 1)
-      const until = Date.now() + wait
-      while (Date.now() < until) { /* 极短自旋，避免引入异步改动 */ }
+      return true
+    } catch (err) {
+      lastErr = err
+      try { fs.rmSync(tmp, { force: true }) } catch {}
+      sleepBusy(20 * (attempt + 1))
     }
   }
-
-  // 最后兜底：直接覆盖写目标文件（放弃原子性，但至少不丢数据）
   try {
     fs.writeFileSync(FILE, text, 'utf8')
-    return
-  } catch { /* 放弃写入 */ }
-
-  throw lastErr || new Error('写入 chats.json 失败')
+    return true
+  } catch (err) {
+    lastErr = err
+    throw lastErr || new Error('写入 chats.json 失败')
+  }
 }
 
-const now = () => Date.now()
-const uid = () => crypto.randomUUID()
+// 读取整库；FILE 存在但损坏时备份原文件、保留原文件并返回 __corrupt 标记（不回落旧位置/空库）
+function readAll() {
+  let exists = false
+  try {
+    fs.accessSync(FILE)
+    exists = true
+  } catch {}
+
+  if (exists) {
+    try {
+      const raw = fs.readFileSync(FILE, 'utf8')
+      const db = JSON.parse(raw)
+      if (db && Array.isArray(db.chats)) {
+        corruptInfo = null
+        return db
+      }
+    } catch {}
+    const backup = backupCorrupt()
+    corruptInfo = { backup }
+    return { version: 1, chats: [], __corrupt: true, __corruptBackup: backup }
+  }
+
+  // 新位置不存在时尝试旧位置迁移
+  try {
+    const rawLegacy = fs.readFileSync(LEGACY_FILE, 'utf8')
+    const legacy = JSON.parse(rawLegacy)
+    if (legacy && Array.isArray(legacy.chats)) {
+      try { writeAll(legacy) } catch {}
+      corruptInfo = null
+      return legacy
+    }
+  } catch {}
+
+  corruptInfo = null
+  return { version: 1, chats: [] }
+}
+
+function loadForWrite() {
+  const db = readAll()
+  if (db && db.__corrupt) {
+    const err = new Error(`会话文件损坏，已备份为 ${db.__corruptBackup || ''}，已拒绝写入`)
+    err.code = 'CHATS_CORRUPT'
+    err.backup = db.__corruptBackup || ''
+    throw err
+  }
+  return db
+}
+
+function listChats() {
+  const db = readAll()
+  if (db && db.__corrupt) return []
+  const chats = Array.isArray(db.chats) ? db.chats.slice() : []
+  chats.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+  return chats.map((c) => ({
+    id: c.id,
+    title: c.title,
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt,
+    messageCount: Array.isArray(c.messages) ? c.messages.length : 0,
+    lesson: c.lesson || null,
+    titleAuto: c.titleAuto !== false,
+    projectId: c.projectId ? String(c.projectId) : null,
+  }))
+}
+
+function createChat(opts) {
+  const o = opts && typeof opts === 'object' ? opts : {}
+  const title = o.title
+  const projectId = o.projectId === undefined || o.projectId === null || o.projectId === '' ? null : String(o.projectId)
+  const db = loadForWrite()
+  const ts = now()
+  const chat = {
+    id: uid(),
+    title: title || '新对话',
+    titleAuto: true,
+    messages: [],
+    lesson: null,
+    projectId,
+    createdAt: ts,
+    updatedAt: ts,
+  }
+  db.chats.push(chat)
+  writeAll(db)
+  return chat
+}
+
+function setChatProject(opts) {
+  const o = opts && typeof opts === 'object' ? opts : {}
+  const id = String(o.id || '')
+  const projectId = o.projectId === undefined || o.projectId === null || o.projectId === '' ? null : String(o.projectId)
+  const db = loadForWrite()
+  const c = db.chats.find((x) => x.id === id)
+  if (!c) return null
+  c.projectId = projectId
+  c.updatedAt = now()
+  writeAll(db)
+  return c
+}
+
+function detachProjectChats(projectId) {
+  const pid = String(projectId || '')
+  if (!pid) return 0
+  const db = loadForWrite()
+  let n = 0
+  for (const c of db.chats) {
+    if (c && c.projectId === pid) {
+      c.projectId = null
+      c.updatedAt = now()
+      n++
+    }
+  }
+  if (n > 0) writeAll(db)
+  return n
+}
+
+function renameChat(opts) {
+  const { id, title, manual = true } = opts && typeof opts === 'object' ? opts : {}
+  const db = loadForWrite()
+  const c = db.chats.find((x) => x.id === id)
+  if (!c) return null
+  c.title = String(title || '新对话').slice(0, 80)
+  if (manual) c.titleAuto = false
+  c.updatedAt = now()
+  writeAll(db)
+  return c
+}
+
+function deleteChat(opts) {
+  const { id } = opts && typeof opts === 'object' ? opts : {}
+  const db = loadForWrite()
+  const idx = db.chats.findIndex((x) => x.id === id)
+  if (idx < 0) return false
+  db.chats.splice(idx, 1)
+  writeAll(db)
+  return true
+}
+
+function appendMessage(opts) {
+  const { id, message } = opts && typeof opts === 'object' ? opts : {}
+  const db = loadForWrite()
+  const c = db.chats.find((x) => x.id === id)
+  if (!c) return null
+  if (!Array.isArray(c.messages)) c.messages = []
+  const msg = message && typeof message === 'object' ? message : {}
+  const next = { ...msg, at: msg.at || now() }
+  c.messages.push(next)
+
+  const stillDefault = c.titleAuto !== false && (!c.title || c.title === '新对话')
+  if (stillDefault && next.role === 'user') {
+    const raw = String(next.content || '').replace(/\s+/g, ' ').trim()
+    if (raw) c.title = raw.slice(0, 24) + (raw.length > 24 ? '…' : '')
+  }
+  c.updatedAt = now()
+  writeAll(db)
+  return c
+}
+
+function markCapture(opts) {
+  const { id, lesson } = opts && typeof opts === 'object' ? opts : {}
+  const db = loadForWrite()
+  const c = db.chats.find((x) => x.id === id)
+  if (!c) return null
+  c.lesson = lesson === undefined ? null : lesson
+  const l = lesson && typeof lesson === 'object' ? lesson : {}
+  if (c.titleAuto !== false && (!c.title || c.title === '新对话' || c.titleAuto === true)) {
+    c.title = String(l.lessonName || l.title || '课程对话').slice(0, 80)
+  }
+  c.updatedAt = now()
+  writeAll(db)
+  return c
+}
+
+function getChat(id) {
+  const db = readAll()
+  if (db && db.__corrupt) return null
+  const c = db.chats.find((x) => x.id === id) || null
+  if (!c) return null
+  return { ...c, projectId: c.projectId ? String(c.projectId) : null }
+}
+
+function replaceMessages(opts) {
+  const { id, messages, touch = false } = opts && typeof opts === 'object' ? opts : {}
+  const db = loadForWrite()
+  const c = db.chats.find((x) => x.id === id)
+  if (!c) return null
+  c.messages = Array.isArray(messages) ? messages : []
+  if (touch) c.updatedAt = now()
+  writeAll(db)
+  return c
+}
+
+function saveImage(payload) {
+  const { chatId, at, dataUrl } = payload && typeof payload === 'object' ? payload : {}
+  const cid = String(chatId || '').replace(/[^\w-]/g, '')
+  if (!cid) return { ok: false, error: 'no-chat-id' }
+  const m = /^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i.exec(String(dataUrl || ''))
+  if (!m) return { ok: false, error: 'bad-data-url' }
+  const ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase()
+  let buf
+  try {
+    buf = Buffer.from(m[2], 'base64')
+  } catch {
+    return { ok: false, error: 'bad-data-url' }
+  }
+  if (buf.length > 20 * 1024 * 1024) return { ok: false, error: 'too-large' }
+  const name = `${Number(at) || now()}.${ext}`
+  try {
+    const dir = path.join(IMAGE_DIR, cid)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, name), buf)
+    log('chats', `原图已存 ${cid}/${name} ${Math.round(buf.length / 1024)}KB`)
+    return { ok: true, file: `${cid}/${name}`, bytes: buf.length }
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) }
+  }
+}
+
+function readImage(payload) {
+  const { file } = payload && typeof payload === 'object' ? payload : {}
+  const rel = String(file || '').replace(/\\/g, '/')
+  if (!rel || rel.includes('..')) return { ok: false, error: 'bad-path' }
+  try {
+    const abs = path.join(IMAGE_DIR, rel)
+    if (!fs.existsSync(abs)) return { ok: false, error: 'not-found' }
+    const ext = path.extname(abs).toLowerCase()
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+    const b64 = fs.readFileSync(abs).toString('base64')
+    return { ok: true, dataUrl: `data:${mime};base64,${b64}` }
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) }
+  }
+}
+
+function getCorruptInfo() {
+  return corruptInfo
+}
 
 const store = {
-  /** 列表：按「最近活动」倒序，界面左侧按时间分组展示 */
-  listChats() {
-    const db = readAll()
-    return db.chats
-      .slice()
-      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-      .map((c) => ({
-        id: c.id,
-        title: c.title,
-        createdAt: c.createdAt,
-        updatedAt: c.updatedAt,
-        messageCount: (c.messages || []).length,
-        lesson: c.lesson || null,
-        /** 只在用户没手动改过名时，才允许自动改名 */
-        titleAuto: c.titleAuto !== false,
-      }))
-  },
-
-  createChat({ title } = {}) {
-    const db = readAll()
-    const chat = {
-      id: uid(),
-      title: title || '新对话',
-      titleAuto: true,
-      messages: [],
-      lesson: null,
-      createdAt: now(),
-      updatedAt: now(),
-    }
-    db.chats.push(chat)
-    writeAll(db)
-    return chat
-  },
-
-  renameChat({ id, title, manual = true }) {
-    const db = readAll()
-    const c = db.chats.find((x) => x.id === id)
-    if (!c) return null
-    c.title = String(title || '新对话').slice(0, 80)
-    if (manual) c.titleAuto = false
-    c.updatedAt = now()
-    writeAll(db)
-    return c
-  },
-
-  deleteChat({ id }) {
-    const db = readAll()
-    const i = db.chats.findIndex((x) => x.id === id)
-    if (i < 0) return false
-    db.chats.splice(i, 1)
-    writeAll(db)
-    return true
-  },
-
-  appendMessage({ id, message }) {
-    const db = readAll()
-    const c = db.chats.find((x) => x.id === id)
-    if (!c) return null
-    c.messages.push({ ...message, at: message.at || now() })
-    c.updatedAt = now()
-    writeAll(db)
-    return c
-  },
-
-  /** 抓取成功后：记录本课信息，并按用户规则自动改标题 */
-  markCapture({ id, lesson }) {
-    const db = readAll()
-    const c = db.chats.find((x) => x.id === id)
-    if (!c) return null
-    c.lesson = lesson
-    // 用户明确要求：首次真正抓取后把「新对话」改成课程名；手动改过名的不覆盖
-    if (c.titleAuto !== false && (!c.title || c.title === '新对话' || c.titleAuto === true)) {
-      c.title = String(lesson.lessonName || lesson.title || '课程对话').slice(0, 80)
-    }
-    c.updatedAt = now()
-    writeAll(db)
-    return c
-  },
-
-  getChat(id) {
-    const db = readAll()
-    return db.chats.find((x) => x.id === id) || null
-  },
+  readAll,
+  writeAll,
+  listChats,
+  createChat,
+  setChatProject,
+  detachProjectChats,
+  renameChat,
+  deleteChat,
+  appendMessage,
+  markCapture,
+  getChat,
+  replaceMessages,
+  saveImage,
+  readImage,
+  getCorruptInfo,
 }
 
-module.exports = { store, DATA_DIR }
+module.exports = { store, DATA_DIR, setLogWriter, readAll, writeAll, getCorruptInfo }

@@ -1,133 +1,184 @@
-# 学习通学伴（study-buddy）· E 盘部署说明
+# 学伴答疑（StudyBuddy）
 
-2026-10-22 从 C 盘整体迁移到这里；同日又把散在 E 盘根的几个相关文件夹、以及 C 盘的三个下载缓存，全部收拢进本目录。
-**E 盘上跟 study-buddy 有关的东西，现在只有这一个文件夹。**
+> 学习通 / 超星网课助手：把网课视频转成逐句文字稿，再让 AI 基于你的课程记录答疑、讲题、生成复习资料；配合浏览器扩展，还能直接对当前网页提问。
 
-整个文件夹可以整体搬走，只要保持内部相对结构不变（程序按"能写就认"探测根目录，见 `app\core\paths.js`）。
+学伴答疑是一个 Windows 桌面应用（Electron）+ 配套浏览器扩展（Manifest V3）。课程的下载、转写、记录与检索都在本机完成；只有在你主动向 AI 提问或生成资料时，才会把相关片段发送给你自己配置的模型服务商（云端 API 或本机上的本地模型）。
 
-## 目录结构
+- **当前版本**：v1.15.6
+- **适用系统**：Windows 10 / 11（x64）
+- **许可协议**：[MIT](LICENSE)（第三方组件与数据来源见 [THIRD-PARTY.md](THIRD-PARTY.md)）
 
-```
-E:\StudyBuddy\
-├── app\                    程序本体（Electron 源码 + node_modules）
-│   ├── main.js             主进程（窗口、IPC、托盘、单实例）
-│   ├── preload.js          预加载桥（渲染层能调用的全部接口）
-│   ├── core\               抓取 / 转写 / 扩展服务 / 存储 / AI / 路径
-│   ├── renderer\           界面（index.html / app.js / style.css）
-│   ├── extension\          浏览器扩展（MV3，Edge 里要加载这个目录）
-│   └── assets\             图标
-├── data\                   你的数据（备份就拷这个）
-│   ├── chats.json          对话历史
-│   ├── settings.json       API Key / 模型配置 ← 敏感，别外传
-│   ├── course-names.json   课程号 → 课程名缓存
-│   ├── app.log             运行日志（超过 1MB 自动轮转）
-│   └── course-logs\        课程转写稿（每节课一个 .md）
-├── runtime\                Electron 运行时数据（Chromium userData，别手动改）
-├── browser-profile\        专用浏览器的登录态（不碰日常 Edge）
-├── tools\                  转写环境
-│   ├── pyenv\              Python 3.14.4 + faster-whisper 1.2.1
-│   ├── models\             large-v3-turbo 模型（1.6 GB）
-│   ├── transcribe.py       转写脚本
-│   └── setup-transcribe.ps1  一键安装脚本（应用设置页也会调它）
-├── cache\                  下载缓存（本轮从 C 盘迁来）
-│   ├── pip\                Python 包缓存（1.48 GB）
-│   ├── electron\           Electron 运行时下载缓存（301 MB）
-│   └── npm\                npm 包缓存（33 MB）
-├── repo\                   开源发布仓库（含 .git，推 GitHub 用）
-├── dist\                   打包产物（study-buddy*.zip）
-├── publish\                推送脚本（isomorphic-git）与它的 node_modules
-├── archive\                历史归档（上一轮 AI 的会话记录、媒体等，可删）
-├── create-shortcut.ps1     创建桌面快捷方式
-├── README.md               本文件
-└── 启动学习通学伴.cmd       启动入口
-```
+---
 
-## 启动方式
+## 下载安装
 
-- 双击桌面「学习通学伴」快捷方式
-- 或双击本目录下的 `启动学习通学伴.cmd`
+前往 [Releases](https://github.com/qeifb/study-buddy/releases) 下载最新安装包：
 
-启动脚本会依次：设好缓存变量 → 检查包内 `app\node_modules\electron\dist\electron.exe`。
-
-- **离线版 / 完整版**：包里自带 Electron 运行时，直接用它启动，**不需要装 Node.js 或 npm**。
-- **极简版**：包里没有运行时，脚本会先 `npm install` 再用国内镜像下载 Electron（所以这台机器要先装 Node.js）。
-
-首次运行会顺带在桌面创建快捷方式，之后双击快捷方式即可。
-
-> **为什么不再用 `npm start`**：2026-10-27 接到反馈，用户机器上没有 npm，`call npm start` 直接报
-> `'npm' 不是内部或外部命令`，应用起不来。既然包里已经有 `electron.exe`，就没必要经过 npm 这一层。
-
-> **改 `.cmd` 的铁律**：必须是 **GBK 编码 + CRLF 换行**。
-> 用 PowerShell 写文件时若只写 LF，cmd 会把含中文的行拆错，报 `'\StudyBuddy\cache\electron"' is not recognized` 这类怪错。
-> 检查：`@echo off` 后面的字节必须是 `0d 0a`。
-
-## 缓存为什么都在这里
-
-三个缓存原本在 C 盘（合计约 1.8 GB），已迁到 `E:\StudyBuddy\cache\`，并设好**用户级环境变量**（永久生效）：
-
-| 变量 | 值 |
+| 文件 | 说明 |
 |---|---|
-| `PIP_CACHE_DIR` | `E:\StudyBuddy\cache\pip` |
-| `ELECTRON_CACHE` | `E:\StudyBuddy\cache\electron` |
-| `npm_config_cache` | `E:\StudyBuddy\cache\npm` |
+| `StudyBuddy-1.15.6-setup.exe` | Windows x64 安装程序，约 100 MB |
 
-启动脚本里也显式 `set` 了一遍，所以即使当前窗口是旧环境继承来的，双击 `.cmd` 也一定走 E 盘。
-（注册表变量对**已在运行**的进程不生效，需新开窗口——这是 Windows 机制，不是没写进去。）
+1. 双击安装包，按向导选择安装位置（默认安装到当前用户目录，不需要管理员权限）。
+2. 安装完成后，桌面和开始菜单会出现 **学伴答疑** 快捷方式。
+3. 安装包未做商业代码签名，Windows 若弹出「已保护你的电脑」提示：点 **更多信息 → 仍要运行** 即可。
+4. 首次使用请按下方「首次使用」配置模型与系统环境（转写环境、语音模型、下载引擎都在首次使用时联网下载）。
 
-## 浏览器扩展（换过目录就要重新加载）
+> 安装包只包含应用本体与脚本，**不内置** Python 转写环境、语音识别模型、yt-dlp / ffmpeg 等大体积组件 —— 这样安装包才能控制在 100 MB 左右，其余组件在应用内「配置系统环境」一键按需下载。
 
-1. Edge 地址栏输入 `edge://extensions`
-2. 找到「学习通学伴」→ 点「删除」（旧路径已经不存在）
-3. 打开左下角「开发人员模式」
-4. 点「加载解压缩的扩展」→ 选择 `E:\StudyBuddy\app\extension`
+### 浏览器扩展在哪
 
-重载后打开学习通网课页面，扩展角标显示「📚 学伴已就绪」即正常。
+安装目录下的 `resources\extension` 文件夹（默认在 `%LOCALAPPDATA%\Programs\StudyBuddy\resources\extension`），也可以直接使用本仓库的 [`extension/`](extension) 目录。安装方法见下文「浏览器扩展（网页助手）」。
 
-## 数据备份
+---
 
-- 只备份 `data\`（对话、设置、课程日志）+ `browser-profile\`（登录态）即可
-- `runtime\`、`cache\` 是缓存，删了会自动重建
-- `tools\`（4.4 GB）除非重装否则不用动
+## 首次使用（五步）
 
-## 发布到 GitHub
+1. **配置对话模型**
+   打开应用 → 左下角 **设置 → API 设置**，填写「接口地址」「访问密钥（API Key）」「模型名称」，点一次「连接测试」确认可用。
+   支持任何 OpenAI 兼容接口，常见服务商：阿里云百炼（DashScope）、DeepSeek、Kimi / Moonshot、智谱、OpenAI、硅基流动、火山方舟等。
+   也可以使用本机模型：点击「本地模型预设」（Ollama / LM Studio / llama.cpp / vLLM），API Key 可留空。
 
-发布仓库是 `repo\`，推送脚本在 `publish\`：
+2. **配置系统环境（只需一次）**
+   打开 **设置 → 其他设置 → 安装 / 修复转写环境**（即「配置系统环境」弹窗），点 **一键配置全部**，应用会依次下载并安装：
+   - 语音转写运行环境：便携 Python 3.14 虚拟环境 + onnxruntime / numpy / av 等，约 60 MB（另需下载约 44 MB 的便携 Python，本机已装 Python 3.14 时可复用）
+   - SenseVoice 语音识别模型（SenseVoice-Small），约 1.1 GB
+   - 下载引擎 yt-dlp + ffmpeg / ffprobe，约 120 MB
+   - OCR 引擎（可选）：本地 RapidOCR，约 90 MB，用于纯文本模型下的画面文字提取
+
+   首次配置约 5～20 分钟（取决于网速），过程中可以最小化窗口，但不要关闭应用。已装好的组件会自动跳过。
+
+3. **把课程变成文字稿**（任选其一）
+   - **导入视频**：选择本地视频 / 音频文件，或粘贴视频网址（支持多数主流视频网站）；
+   - **录制课程**：录制电脑正在播放的网课声音（系统音频，最长 2 小时，可设置录音快捷键）；
+   - 完成后自动转成逐句文字稿，保存为本机「课程记录」，带时间戳。
+
+4. **向 AI 提问**
+   在对话框直接输入问题，应用会自动检索相关课程记录（也可以点输入框上方的「选择课程记录」指定某一门课）；支持粘贴图片提问（纯文本主模型时由本地 OCR 提取文字）。
+
+5. **用学习工具生成资料**
+   点输入框下方的「学习工具」：知识导图、课程总结、学习建议、教学课件、演示文稿、学术研究、论文写作，可导出 HTML / PPTX / DOCX / XLSX / PNG。
+
+完整操作说明见 [docs/使用说明.md](docs/使用说明.md)，版本变更见 [docs/更新日志.md](docs/更新日志.md)。
+
+---
+
+## 功能一览
+
+### 课程记录
+
+- 三种来源：导入本地视频 / 音频文件（mp4、mkv、avi、mov、mp3、wav、m4a、flac 等）、粘贴视频网址、录制电脑正在播放的系统音频。
+- 语音转写：SenseVoice-Small 模型，中文 / 粤语 / 英语 / 日语 / 韩语，输出带时间戳的逐句文字稿，常驻转写进程加速后续课程。
+- 硬件加速：支持 DirectML（GPU）加速；可自动分配（有可用显卡用显卡，否则用 CPU），也可强制仅 GPU / 仅 CPU；提供「性能测试」对比三档速度（性能优先 / 平衡 / 静音）。
+- 视频画面理解：转写时按需抽取关键帧，配合支持视觉的主模型或本地 OCR 校对画面文字。
+- 课程记录保存在本机，可对单门课程或全部记录提问。
+
+### AI 对话与答疑
+
+- 基于课程记录回答：先检索本机课程记录（支持指定课程），再由模型作答；纯文本模型也可直接使用。
+- 多模型：主模型 + 备用模型 2 / 3，主模型额度用尽或不可用时自动切换；「查可用模型」列出当前 Key 可用模型。
+- 本地模型：OpenAI 兼容的本机服务（Ollama / LM Studio / llama.cpp / vLLM），免 API Key，自动适配上下文与输出长度限制。
+- 三种工作模式（AI 设置）：
+  - **离线模式**：不调用 AI 模型，仅基于本地课程记录做结构化整理；
+  - **标准模式**：按所选模型生成总结、建议与专家内容（推荐）；
+  - **创造模式**：在知识导图里补充课本之外的扩展知识，并用「创」标记区分。
+- 自定义回答方式：可填写自己的讲解偏好（如「先给结论、按考试重点讲」）。
+- 图片提问、今日用量统计、上下文占用提示、联网检索（应用端检索，非模型原生联网）。
+
+### 学习工具
+
+| 工具 | 作用 | 可用格式 |
+|---|---|---|
+| 知识导图 | 按主题整理一节课或一份课程记录的要点 | 交互式导图，可缩放 / 平移 / 换背景字体字号 / 导出 PNG |
+| 课程总结 | 生成一页复习总结 | HTML / DOCX / XLSX |
+| 学习建议 | 找出薄弱点并给出复习路线 | HTML / DOCX / XLSX |
+| 教学课件 | 把一节课或一个主题做成单文件 HTML 课件 | HTML / DOCX / XLSX |
+| 演示文稿 | 生成真正的 .pptx 演示文稿（16:9 版式，可在 PowerPoint / WPS 编辑） | PPTX / HTML / DOCX / XLSX |
+| 学术研究 | 生成研究报告 | HTML / DOCX / XLSX |
+| 论文写作 | 论文结构、写法与论证建议 | HTML / DOCX / XLSX |
+
+生成产物统一归档，可在「已归档产物」中打开目录、批量删除；生成前有格式预检，避免选错格式白等。
+
+### 项目与书籍
+
+- **项目**：按学习项目分组管理对话与素材，会话可在项目间移动。
+- **书籍检索**：按书名或编号在线找书，支持排序与筛选（阅读方式、语言、授权类型），只提供来源网址与在线阅读入口，**不提供下载**。
+- **我的书架**：导入本地书（EPUB / PDF / TXT / Markdown / HTML），管理阅读状态，支持书内全文搜索、书架备份与查重。
+
+### 浏览器扩展（网页助手）
+
+扩展名称「学伴答疑 · 网页助手」，与桌面应用通过本机端口协作：
+
+- 在任何网页（含学习通）注入悬浮面板，直接就**当前网页内容**提问；网页正文不能回答时，依次检索本机课程记录、再由应用端联网检索。
+- 支持截图提问、整页长图提问、图片粘贴拖拽。
+- 学习通增强：课程时间戳跳转、专注续播（暂停后自动继续播放）、加密字体还原（把题面里的混淆字还原为真实汉字）、网页视频嗅探下载转写。
+
+---
+
+## 浏览器扩展安装
+
+1. 打开 `chrome://extensions`（Chrome / Edge 用 `edge://extensions`）。
+2. 打开右上 / 左下角的 **开发人员模式**。
+3. 点 **加载解压缩的扩展**，选择：
+   - 安装版：`<安装目录>\resources\extension`（默认 `%LOCALAPPDATA%\Programs\StudyBuddy\resources\extension`）；
+   - 或用源码：本仓库的 `extension/` 目录。
+4. 打开任意网页，页面右下角出现悬浮球；鼠标悬停可看到连接状态「学伴已就绪」即正常。学习通页面刷新一次后生效。
+
+> 扩展需要与桌面应用同时运行；应用未启动时扩展会显示未连接，启动应用后会自动重连。
+
+---
+
+## 数据存放与隐私
+
+- 所有本机数据默认存放在 `%LOCALAPPDATA%\study-buddy\`（便携运行时可被根目录下的 `STUDY_BUDDY_HOME` 环境变量覆盖）：
+  - `data\`：对话、设置（含 API Key）、课程记录、日志
+  - `runtime\`：运行时数据
+  - `tools\`：按需下载的转写环境、语音模型、下载引擎等
+- **API Key 只保存在本机设置文件中**，不会上传到任何第三方；调用 AI 时仅用于向你配置的模型服务商发起请求。
+- 不收集遥测数据；课程转写、记录检索、OCR 均在本机完成。
+- 卸载时默认保留用户数据，卸载向导中可选择是否一并删除。
+- 请勿把 `data\settings.json` 分享给他人。
+
+---
+
+## 从源码运行与打包
 
 ```powershell
-$env:NODE_EXTRA_CA_CERTS = 'C:\Users\qq155\.git-ca-bundle.crt'
-$env:GH_TOKEN = (gh auth token)
-node E:\StudyBuddy\publish\push.mjs        # 有变更才提交
-node E:\StudyBuddy\publish\forcepush.mjs   # 强制覆盖（首推空仓库用）
+# 运行（需 Node.js 20+）
+cd app
+npm install
+npm start
+
+# 打包 Windows 安装包（electron-builder，NSIS）
+npm run dist
+# 产物输出到 ..\dist\：StudyBuddy-<版本>-setup.exe 与 win-unpacked\
 ```
 
-> 本机便携版 `git.exe` 在 `repo\` 下 `git init` 会报 `Permission denied`（连 `GIT_TEMPLATE_DIR` 都绕不过），
-> 所以改用 **isomorphic-git**（纯 JS 实现）。
+仓库结构：
 
-## 发版本 & 发补丁
-
-小改动不用重发完整包，发几十 KB 的补丁就行：
-
-```powershell
-cd E:\StudyBuddy
-# ① 先把 app\package.json 的 version 改大，然后重新打包
-node tools\pack-full.mjs
-# ② 生成补丁（用上一版留档的清单 + 这次的新包）
-node tools\make-patch.mjs diff --old-manifest E:\StudyBuddy-Release\manifest-0.6.0.json --new-zip E:\StudyBuddy-Release\study-buddy.zip
+```
+app/            应用本体（Electron 主进程、IPC、核心逻辑、渲染界面、资源）
+  build-hooks/  打包后精简体积的 afterPack 钩子
+extension/      浏览器扩展（Manifest V3）
+tools/          转写 / 抽帧 / 下载 / 录音等 Python 脚本与 PowerShell 安装脚本
+build/          electron-builder 配置与 NSIS 安装脚本
+docs/           使用说明、更新日志
 ```
 
-用户把补丁包解压到应用根目录、双击 `应用补丁.cmd` 即可。
-细节（能改哪些文件、版本/占用/回滚怎么把关）见 `tools\补丁说明.md`。
+打包相关说明：`build/electron-builder.json` 负责 NSIS 安装包配置；安装包不内置大体积运行时（见 `app/build-hooks/after-pack.cjs` 的精简策略），首次使用时由「配置系统环境」按需下载。
 
-## 常见问题
+---
 
-**Q：应用开着，点桌面图标没反应？**
-A：这是单实例锁（`127.0.0.1:39517`）。看任务栏右下角托盘图标，或关掉已经在跑的窗口。
+## 文档
 
-**Q：课程日志在哪？**
-A：`data\course-logs\`，每节课一个 `.md`，文件名是「章节号-章节名」。
+- [docs/使用说明.md](docs/使用说明.md) —— 完整功能操作手册与常见问题
+- [docs/更新日志.md](docs/更新日志.md) —— 版本变更记录
+- [THIRD-PARTY.md](THIRD-PARTY.md) —— 第三方组件与数据来源
+- [LICENSE](LICENSE) —— MIT 许可协议
 
-**Q：转写模型能不能换小的？**
-A：改 `tools\setup-transcribe.ps1` 里的 `-Model`（默认 `large-v3-turbo`）后重跑；小模型更快但错字更多。
+---
 
-**Q：整个文件夹搬走后打不开？**
-A：保持内部结构不变即可；唯一要手动重做的是桌面快捷方式（重跑 `create-shortcut.ps1`）。
+## 声明
+
+- 本工具仅用于个人学习辅助，请遵守所在学校与学习通 / 超星等平台的使用条款，不要用于任何违反学术诚信规范的用途。
+- AI 生成内容（回答、总结、导图、课件、演示文稿等）仅供参考，请以课程原文与教师要求为准。
+- 在线找书仅提供来源网址与在线阅读入口，不提供书籍下载。

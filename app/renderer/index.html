@@ -2,335 +2,964 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <title>学习通学伴</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>学伴答疑</title>
+  <link rel="stylesheet" href="vendor/MindElixirLite.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div id="app">
-    <!-- 左：会话列表 -->
     <aside class="sidebar">
       <div class="side-brand">
-        <span class="logo">📚</span>
-        <span class="brand-name">学习通学伴</span>
-        <button class="side-toggle" id="btn-side-hide" title="收起侧边栏（Ctrl+B）">⇤</button>
+        <span class="logo" aria-hidden="true"><span class="ico"><i data-ico="brand" data-size="22"></i></span></span>
+        <span class="brand-text">
+          <span class="brand-name">学伴答疑</span>
+          <span id="side-ver" class="side-ver" title="应用版本">v—</span>
+        </span>
+        <button id="btn-batch" class="side-toggle batch-toggle" type="button" title="批量管理会话" aria-label="批量管理会话" data-tip="批量管理会话"><span class="ico"><i data-ico="list-checks" data-size="15"></i></span></button>
+        <button id="btn-side-hide" class="side-toggle" type="button" title="收起侧边栏（Ctrl+B）" aria-label="收起侧边栏（Ctrl+B）" data-tip="收起侧边栏（Ctrl+B）" aria-expanded="true"><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span></button>
       </div>
-      <button class="new-chat" id="btn-new"><span>＋</span><span>开启新对话</span></button>
-      <div class="chat-list" id="chat-list"></div>
+
+      <div class="sb-top-row">
+        <div class="sb-view-seg" role="tablist" aria-label="侧栏视图">
+          <button class="mode-btn active" id="sb-view-default" type="button" role="tab" aria-selected="true" title="默认：显示全部对话列表" data-tip="默认：显示全部对话列表">默认</button>
+          <button class="mode-btn" id="sb-view-projects" type="button" role="tab" aria-selected="false" title="项目：按学习项目分组管理对话与素材" data-tip="项目：按学习项目分组管理对话与素材">项目</button>
+        </div>
+
+        <button id="btn-new" class="new-chat" type="button" aria-label="开启新对话" title="开启新对话" data-tip="开启新对话"><span class="ico"><i data-ico="plus" data-size="16"></i></span><span class="new-chat-label">开启新对话</span></button>
+      </div>
+
+      <div id="batch-bar" class="batch-bar" hidden>
+        <label class="batch-all"><input type="checkbox" id="batch-all-cb"><span>全选</span></label>
+        <span id="batch-count" class="batch-count">已选 0 项</span>
+        <button id="btn-batch-del" class="batch-del icon-btn sm danger" type="button" disabled aria-label="删除所选会话" title="删除所选会话" data-tip="删除所选会话"><span class="ico"><i data-ico="trash" data-size="14"></i></span></button>
+        <button id="btn-batch-cancel" class="batch-cancel icon-btn sm" type="button" aria-label="退出批量管理" title="退出批量管理" data-tip="退出批量管理"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+      </div>
+
+      <div id="side-projects" class="side-projects" hidden></div>
+      <div id="chat-list" class="chat-list"></div>
+
       <div class="side-foot">
-        <button id="btn-settings">⚙ 设置</button>
-        <button id="btn-open-logs">📂 打开课程日志文件夹</button>
+        <button id="btn-theme" type="button" aria-label="切换到浅色主题" title="切换到浅色主题" data-tip="切换到浅色主题"><span id="theme-ico" class="ico" aria-hidden="true"></span><span id="theme-label">深色</span></button>
+        <button id="btn-settings" type="button" aria-label="设置" title="设置" data-tip="设置"><span class="ico"><i data-ico="settings" data-size="15"></i></span><span>设置</span></button>
+        <button id="btn-open-logs" type="button" aria-label="打开日志文件夹" title="打开日志文件夹" data-tip="打开日志文件夹"><span class="ico"><i data-ico="folder-open" data-size="15"></i></span><span>打开日志文件夹</span></button>
       </div>
     </aside>
 
-    <!-- 右：对话 -->
     <main class="main">
       <div class="topbar">
-        <button class="side-toggle expand" id="btn-side-show" title="展开侧边栏（Ctrl+B）" hidden>☰</button>
-        <span class="title" id="top-title">新对话</span>
-        <span id="top-hint">课程内容由你本机的浏览器提供，不上传云端</span>
+        <button id="btn-side-show" class="side-toggle expand" type="button" title="展开侧边栏（Ctrl+B）" aria-label="展开侧边栏（Ctrl+B）" data-tip="展开侧边栏（Ctrl+B）" aria-expanded="false" hidden><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span></button>
+        <span id="top-title" class="title">新对话</span>
+        <button id="top-project-badge" class="top-project-badge" type="button" hidden></button>
+        <span id="rec-strip" class="rec-strip" hidden>
+          <span class="rec-strip-dot" aria-hidden="true"></span>
+          <span id="rec-strip-text" class="rec-strip-text">正在录音</span>
+          <span class="rec-strip-clock"><span id="rec-strip-time" class="rec-strip-time">00:00:00</span><span class="rec-strip-sep"> / </span><span id="rec-strip-limit">02:00:00</span></span>
+        </span>
+        <span id="top-hint" title="课程记录保存在本机；调用 AI 时会将相关片段发送给你配置的模型服务商">课程记录保存在本机；调用 AI 时会将相关片段发送给你配置的模型服务商</span>
+        <button id="btn-cmdk" class="top-cmdk icon-btn" type="button" title="打开命令面板（Ctrl+K）" aria-label="打开命令面板（Ctrl+K）" data-tip="打开命令面板（Ctrl+K）"><span class="ico"><i data-ico="search" data-size="15"></i></span></button>
       </div>
-      <div class="scroll" id="scroll">
-        <div class="hero" id="hero">
-          <div class="big">🐳 你好，我能帮什么忙？</div>
+
+      <section id="project-page" class="project-page" hidden></section>
+
+      <button id="jump-latest" class="jump-latest" type="button" title="回到最新" aria-label="回到最新" hidden><span class="ico jl-arrow"><i data-ico="chevrons-down" data-size="18"></i></span></button>
+
+      <div id="scroll" class="scroll">
+        <div id="hero" class="hero">
+          <div class="big"><i data-ico="bot" data-size="22"></i> 你好，我能帮什么忙？</div>
           <div class="hint">
-            先点下面的「课程日志」，选择你正在看网课的那个浏览器<br>
+            点下面的「学习工具」或「导入视频 / 录制课程」，也可以直接输入问题<br>
             我会把老师讲的内容整理成本地日志，再据此回答你的问题
           </div>
         </div>
-        <div class="thread" id="thread"></div>
+        <div id="thread" class="thread"></div>
       </div>
+
       <div class="composer-wrap">
+        <div id="chat-project-note" class="chat-project-note" hidden></div>
         <div class="composer">
-          <div class="attach-row" id="attach" hidden>
+          <div id="attach" class="attach-row" hidden>
             <div class="attach-item">
-              <img id="attach-thumb" alt="待发送的图片">
+              <img id="attach-thumb" class="attach-thumb" alt="">
               <div class="attach-meta">
                 <span id="attach-name">图片</span>
-                <span class="attach-tip">会连同这节课的课程日志一起交给识图模型</span>
+                <span class="attach-tip">会连同这节课的课程日志一起交给主模型（纯文本主模型时由本地 OCR 提取文字）</span>
               </div>
-              <button class="attach-del" id="btn-attach-del" title="移除图片">✕</button>
+              <button id="btn-attach-del" class="attach-del" type="button" title="移除图片" aria-label="移除图片"><i data-ico="close" data-size="13"></i></button>
             </div>
           </div>
-          <textarea id="input" placeholder="给 学习通学伴 发送消息" rows="1"></textarea>
+          <div id="composer-intents" class="composer-intents" hidden></div>
+          <div id="composer-flow-bar" class="composer-flow-bar" hidden></div>
+          <div id="composer-action-menu" class="composer-action-menu" role="menu" aria-label="添加资料或生成功能" hidden></div>
+          <textarea id="input" rows="1" placeholder="输入消息，或使用下方学习工具"></textarea>
           <div class="composer-bar">
-            <button class="chip" id="btn-log">📝 课程日志</button>
-            <button class="chip" id="btn-image">🖼 图片答疑</button>
-            <label class="course-pick" id="course-pick" title="选定后，AI 只依据这节课的日志回答；不选就自动判断">
-              <span class="course-pick-icon">📚</span>
-              <select id="course-select" aria-label="指定课程">
-                <option value="">自动判断课程</option>
-              </select>
-            </label>
-            <input type="file" id="file-image" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+            <button id="btn-composer-plus" class="icon-btn" type="button" aria-label="添加资料或生成功能" title="添加资料或功能" data-tip="添加资料或功能" aria-haspopup="menu" aria-expanded="false" aria-controls="composer-action-menu"><span class="ico"><i data-ico="plus" data-size="16"></i></span></button>
+            <button id="btn-expert-hub" class="chip composer-quiet" type="button" aria-label="学习工具" title="学习工具：导图、总结、课件、演示、论文与书籍检索" data-tip="学习工具"><i data-ico="bot" data-size="14"></i><span class="chip-label">学习工具</span></button>
+            <button id="btn-realtime-record" class="chip composer-quiet" type="button" aria-label="录制课程" title="录制课程：录制电脑正在播放的网课声音，结束后自动转成文字" data-tip="录制课程"><i data-ico="mic" data-size="14"></i><span class="chip-label">录制课程</span></button>
+            <button id="btn-local-transcode" class="chip composer-quiet" type="button" aria-label="导入视频" title="导入视频：选择视频或音频文件，转成文字并保存为课程记录" data-tip="导入视频"><i data-ico="file" data-size="14"></i><span class="chip-label">导入视频</span></button>
+            <div id="composer-hidden-triggers" hidden>
+              <button id="btn-outline" class="chip" type="button" hidden aria-hidden="true" tabindex="-1"></button>
+            </div>
+            <input id="file-image" type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif">
             <span class="spacer"></span>
-            <button class="send" id="btn-send" title="发送">↑</button>
+            <div id="composer-course-host">
+              <label id="course-pick" class="course-pick" title="不选：自动检索全部课程记录；选定：只参考这一门课">
+                <span class="course-pick-icon"><span class="ico"><i data-ico="book" data-size="13"></i></span></span>
+                <select id="course-select" hidden aria-label="选择课程"><option value="">自动选择</option></select>
+                <input id="course-picker-input" class="cp-input" type="text" readonly placeholder="选择课程记录（可选）" aria-label="选择或搜索课程记录" autocomplete="off">
+                <div id="course-picker-pop" class="cp-pop" hidden></div>
+              </label>
+            </div>
+            <button id="btn-send" class="send" type="button" title="发送" aria-label="发送" disabled><i data-ico="send" data-size="17"></i></button>
           </div>
         </div>
-        <div class="foot-note">内容由 AI 生成，请结合课程原文核对　·　图片可直接 Ctrl+V 粘贴进来</div>
+        <div id="composer-guide" class="composer-guide" role="status" hidden></div>
+        <div class="foot-note">
+          <span id="foot-token" class="foot-stat foot-stat-left" title="今日向模型发送与生成内容的用量统计，不等于费用账单"><span class="foot-stat-label">今日 AI 用量</span><span id="foot-token-value" class="foot-stat-value">—</span></span>
+          <span class="foot-hint foot-hint-center">AI 生成内容仅供参考，请以课程原文为准　·　Ctrl+V 粘贴图片</span>
+          <span id="foot-ctx" class="foot-stat foot-stat-right" title="当前对话上下文：发给模型的历史内容估算，达到阈值会自动压缩较早对话"><span class="foot-stat-label">上下文</span><span id="foot-ctx-value" class="foot-stat-value">—</span><span class="foot-ctx-bar"><i id="foot-ctx-fill"></i></span></span>
+        </div>
+        <div id="toast-box" class="toast-box" aria-live="polite"></div>
+      </div>
+
+      <!-- 1. 设置抽屉（镜像整屏抽屉） -->
+      <div id="modal-settings" class="modal-mask" data-drawer hidden>
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="设置">
+          <div class="modal-head"><span>设置</span></div>
+          <div class="tabs" id="settings-tabs">
+            <button class="tab active" type="button" data-tab="api">API 设置</button>
+            <button class="tab" type="button" data-tab="ai">AI 设置</button>
+            <button class="tab" type="button" data-tab="other">其他设置</button>
+          </div>
+          <div class="modal-body">
+            <div id="pane-api" class="tab-pane active">
+              <div class="pane-title"><span class="pane-title-main">对话模型</span></div>
+              <div class="api-guide" id="api-guide">接口地址、密钥与模型名由服务商提供；查询可用模型不消耗额度。</div>
+
+              <div class="field">
+                <div class="tip-anchor">
+                  <label>接口地址</label>
+                  <button class="tip-btn" type="button" data-tip="api-base">!</button>
+                  <div class="tip-pop" id="tip-api-base">填写服务商提供的接口地址，通常以 /v1 结尾，不要包含 /chat/completions。示例：https://dashscope.aliyuncs.com/compatible-mode/v1</div>
+                </div>
+                <input id="set-base" type="text" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" autocomplete="off" spellcheck="false">
+                <div class="local-model-row" id="local-model-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px">
+                  <span class="field-tip" style="margin:0">本地模型预设：</span>
+                  <button class="btn btn-inline" type="button" data-local-base="http://127.0.0.1:11434/v1">Ollama</button>
+                  <button class="btn btn-inline" type="button" data-local-base="http://127.0.0.1:1234/v1">LM Studio</button>
+                  <button class="btn btn-inline" type="button" data-local-base="http://127.0.0.1:8080/v1">llama.cpp</button>
+                  <button class="btn btn-inline" type="button" data-local-base="http://127.0.0.1:8000/v1">vLLM</button>
+                </div>
+                <div class="field-tip" id="local-model-tip" style="margin-top:6px">本地模型（OpenAI 兼容服务）：点击预设或手填 http://127.0.0.1:端口/v1，API Key 可留空（应用自动使用占位 Key）；本地模型不接收云端原生联网/思考参数，联网检索仍由应用端完成。</div>
+              </div>
+
+              <div class="field">
+                <div class="tip-anchor">
+                  <label>访问密钥（API Key）</label>
+                  <button class="tip-btn" type="button" data-tip="api-key">!</button>
+                  <div class="tip-pop" id="tip-api-key">密钥仅保存在本机设置文件，不会同步到其他设备；调用 AI 时仅用于向你配置的模型服务商发起请求。请勿把密钥分享给他人。</div>
+                </div>
+                <input id="set-key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+              </div>
+
+              <div class="field">
+                <div class="model-title-row">
+                  <div class="tip-anchor">
+                    <label>模型名称</label>
+                    <button class="tip-btn" type="button" data-tip="model">!</button>
+                    <div class="tip-pop" id="tip-model">可直接输入模型名，或点击右侧搜索按钮查找当前密钥可用的模型（查询不消耗额度）</div>
+                  </div>
+                  <button class="btn btn-inline model-caps-btn" id="btn-list-models" type="button" aria-label="查可用模型" title="查可用模型" data-tip="查可用模型"><span class="ico"><i data-ico="search" data-size="14"></i></span><span>查可用模型</span></button>
+                  <span class="test-result" id="model-caps-head"></span>
+                </div>
+                <div id="settings-model-errors" class="model-errors" role="alert" hidden></div>
+
+                <div class="adv-mode-hint" id="general-mode-hint">一个主模型负责文字答疑与内容生成；识图与联网由应用内置引擎配合，纯文本模型也可保存。</div>
+                <div id="model-pane-general">
+                  <div class="model-combo" id="model-combo">
+                    <input id="set-model" type="text" placeholder="qwen-plus-latest" autocomplete="off" spellcheck="false">
+                    <button class="model-toggle" id="btn-model-toggle" type="button" title="从可用模型里选" aria-label="从可用模型里选"><span class="ico"><i data-ico="chev-down" data-size="14"></i></span></button>
+                    <div class="model-pop" id="model-pop" hidden>
+                      <div class="model-pop-head" id="model-pop-head">还没拿到模型清单</div>
+                      <div class="model-pop-list" id="model-pop-list"></div>
+                    </div>
+                  </div>
+                  <div class="adv-dup" id="dup-model"><span></span></div>
+                  <div class="model-combo" id="model-combo-2">
+                    <input id="set-model-2" type="text" placeholder="备用模型 2（第一个额度用光时自动启用）" autocomplete="off" spellcheck="false">
+                    <button class="model-toggle" id="btn-model-toggle-2" type="button" title="从可用模型里选" aria-label="从可用模型里选"><span class="ico"><i data-ico="chev-down" data-size="14"></i></span></button>
+                    <div class="model-pop" id="model-pop-2" hidden>
+                      <div class="model-pop-head" id="model-pop-head-2">还没拿到模型清单</div>
+                      <div class="model-pop-list" id="model-pop-list-2"></div>
+                    </div>
+                  </div>
+                  <div class="adv-dup" id="dup-model-2"><span></span></div>
+                  <div class="model-combo" id="model-combo-3">
+                    <input id="set-model-3" type="text" placeholder="备用模型 3（前两个都不可用时启用）" autocomplete="off" spellcheck="false">
+                    <button class="model-toggle" id="btn-model-toggle-3" type="button" title="从可用模型里选" aria-label="从可用模型里选"><span class="ico"><i data-ico="chev-down" data-size="14"></i></span></button>
+                    <div class="model-pop" id="model-pop-3" hidden>
+                      <div class="model-pop-head" id="model-pop-head-3">还没拿到模型清单</div>
+                      <div class="model-pop-list" id="model-pop-list-3"></div>
+                    </div>
+                  </div>
+                  <div class="adv-dup" id="dup-model-3"><span></span></div>
+                  <div class="model-hint" id="model-hint"></div>
+                </div>
+              </div>
+
+              <div class="field" id="test-api-block">
+                <div class="test-api-row">
+                  <div class="test-api-left">
+                    <span class="test-api-label">连接测试</span>
+                    <button class="icon-btn" id="btn-test-api" type="button" aria-label="测试对话模型连接" title="测试对话模型连接" data-tip="测试对话模型连接"><span class="ico"><i data-ico="plug" data-size="16"></i></span></button>
+                  </div>
+                  <div class="test-result" id="test-result">会发起一次真实请求，可能消耗少量额度</div>
+                </div>
+              </div>
+            </div>
+
+            <div id="pane-ai" class="tab-pane">
+              <div class="pane-title">
+                <div class="tip-anchor">
+                  <span>工作模式</span>
+                  <button class="tip-btn" type="button" data-tip="aimode">!</button>
+                  <div class="tip-pop" id="tip-aimode">离线：仅依据本机课程日志，不联网；导图 / 总结 / 建议 / 专家不调用模型；<br>标准：智能识别课程内容进行总结；<br>创造：知识导图补充扩展内容，扩展带「创」标记</div>
+                </div>
+              </div>
+              <div class="field">
+                <label class="chk"><input type="radio" name="aimode" value="offline"><span><b>离线模式</b> 不调用 AI 模型，只基于本地课程记录做结构化整理，不生成 AI 总结或建议</span></label>
+                <label class="chk"><input type="radio" name="aimode" value="standard" checked><span><b>标准模式</b> 按所选模型生成总结、建议与专家内容（推荐）</span></label>
+                <label class="chk"><input type="radio" name="aimode" value="creative"><span><b>创造模式</b> 在知识导图里补充课本之外的扩展知识，并用「创」标记区分</span></label>
+                <div class="field-tip" id="ai-mode-hint" style="margin-top:6px"></div>
+              </div>
+
+              <div class="pane-divider" id="ai-divider-ext" hidden></div>
+
+              <div id="ext-style-group" hidden>
+                <div class="pane-title">
+                  <div class="tip-anchor">
+                    <span>扩展内容的标记样式（仅创造模式）</span>
+                    <button class="tip-btn" type="button" data-tip="extstyle">!</button>
+                    <div class="tip-pop" id="tip-extstyle">仅作用于创造模式知识导图里的扩展内容，课程原文样式不变。</div>
+                  </div>
+                </div>
+                <div class="field">
+                  <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap">
+                  <label class="ext-label">颜色
+                    <select class="sel" id="set-ext-color">
+                      <option value="accent">蓝（默认）</option>
+                      <option value="violet">紫</option>
+                      <option value="red">红</option>
+                      <option value="green">绿</option>
+                    </select>
+                  </label>
+                  <label class="ext-label">字体
+                    <select class="sel" id="set-ext-font">
+                      <option value="same">跟随正文</option>
+                      <option value="sans">黑体</option>
+                      <option value="serif">宋体</option>
+                      <option value="kai">楷体</option>
+                    </select>
+                  </label>
+                  <label class="ext-label">字号
+                    <select class="sel" id="set-ext-fontsize">
+                      <option value="same">与正文相同</option>
+                      <option value="bigger">稍大</option>
+                      <option value="smaller">稍小</option>
+                    </select>
+                  </label>
+                </div>
+                  <div class="ext-preview" id="ext-preview">
+                    <div class="ext-pv-row"><span class="ext-pv-tag">课程原文</span><span class="ext-pv-text">工艺美术和现代设计</span></div>
+                    <div class="ext-pv-row"><span class="ext-pv-tag ext-tag">创</span><span class="ext-pv-text ext-text" id="ext-pv-sample">包豪斯把工艺美术推向批量生产（扩展内容示例）</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <details class="adv-details" id="ai-adv-prompt">
+                <summary>高级：自定义 AI 的回答方式（可选）<span class="adv-badge" id="sysprompt-custom-badge" hidden>已自定义</span></summary>
+                <div class="adv-details-body">
+                  <div class="field-tip" style="margin-bottom:8px">留空使用默认设置。也可以告诉 AI 你偏好的讲解方式，例如：先给结论、多举生活中的例子、按考试重点讲解。</div>
+                  <div class="field">
+                    <textarea id="set-system-prompt" rows="8" style="width:100%;line-height:1.7;padding:12px 14px;font-size:13px" placeholder="留空使用默认设置"></textarea>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <div id="pane-other" class="tab-pane">
+              <div class="field">
+                <div class="switch-row feature-switch-row">
+                  <div class="switch-item">
+                    <span class="switch-label">开机自启</span>
+                    <label class="switch">
+                      <input id="set-autostart" type="checkbox">
+                      <span class="sw-track"></span>
+                      <span class="sw-knob"></span>
+                    </label>
+                    <span class="hint" id="set-autostart-hint">读取中…</span>
+                  </div>
+                  <div class="switch-item">
+                    <span class="switch-label">视频下载缓存自动删除</span>
+                    <label class="switch">
+                      <input id="set-cache-autoclear" type="checkbox">
+                      <span class="sw-track"></span>
+                      <span class="sw-knob"></span>
+                    </label>
+                    <span class="hint" id="set-cache-autoclear-hint">已关闭</span>
+                  </div>
+                  <div class="switch-item">
+                    <span class="switch-label">退出时清空 AI 生成缓存</span>
+                    <label class="switch">
+                      <input id="set-ai-cache-exit" type="checkbox">
+                      <span class="sw-track"></span>
+                      <span class="sw-knob"></span>
+                    </label>
+                    <span class="hint" id="set-ai-cache-exit-hint">已关闭</span>
+                  </div>
+                  <div class="switch-item switch-inline-actions">
+                    <button class="icon-btn sm" id="btn-open-cache-dir" type="button" aria-label="打开视频缓存文件夹" title="打开视频缓存文件夹" data-tip="打开视频缓存文件夹"><span class="ico"><i data-ico="folder-open" data-size="15"></i></span></button>
+                  </div>
+                </div>
+                <div class="field-tip" id="set-cache-hint" style="margin-top:8px"></div>
+              </div>
+
+              <div class="pane-divider"></div>
+              <div class="pane-title">
+                <div class="tip-anchor">
+                  <span>转写环境（抓取课程时把语音转成文字）</span>
+                  <button class="tip-btn" type="button" data-tip="transcribe" aria-label="转写环境说明">!</button>
+                  <div class="tip-pop" id="tip-transcribe">组件约 60 MB，装一次即可<br>识别模型（SenseVoice-Small）约 1.1 GB，不随安装包内置——<br>第一次要离线转写时点右边的「下载语音模型」按需下载<br>装好后这里会显示实际认到的模型名</div>
+                </div>
+              </div>
+
+              <div class="field">
+                <div class="test-row">
+                  <button class="btn" id="btn-setup-transcribe" type="button" aria-label="安装 / 修复转写环境" title="打开「配置系统环境」安装或修复转写环境"><span class="ico"><i data-ico="wrench" data-size="15"></i></span> 安装 / 修复转写环境</button>
+                  <button class="btn" id="btn-dl-model" type="button" hidden><span class="ico"><i data-ico="download" data-size="15"></i></span> 下载语音模型</button>
+                  <span class="test-result" id="transcribe-status">正在检查…</span>
+                </div>
+                <div id="dl-model-wrap" hidden style="margin-top:8px">
+                  <div class="dl-bar"><div class="dl-bar-fill" id="dl-model-fill"></div></div>
+                  <div class="hint" id="dl-model-hint">正在准备…</div>
+                </div>
+                <details class="adv-details" id="other-adv-transcribe-tech"><summary>查看技术详情</summary><div class="field-tip" id="transcribe-tech-detail">正在读取…</div></details>
+              </div>
+
+              <div class="pane-divider"></div>
+
+              <div class="field">
+                <div id="set-accel-wrap">
+                  <div class="switch-item" id="accel-wrap-auto">
+                    <span class="tip-anchor">
+                      <span class="switch-label">启用硬件加速转写（GPU）</span>
+                      <button class="tip-btn" type="button" data-tip="accel">!</button>
+                      <div class="tip-pop" id="tip-accel">使用显卡加速语音转文字；只影响转成文字的速度，不影响界面显示。可点击开关右侧按钮检测显卡或运行性能测试。</div>
+                    </span>
+                    <label class="switch">
+                      <input id="chk-accel" type="checkbox" disabled>
+                      <span class="sw-track"></span>
+                      <span class="sw-knob"></span>
+                    </label>
+                    <span class="switch-inline-actions">
+                      <button class="icon-btn sm" id="btn-gpu-status" type="button" aria-label="检测显卡状态" title="检测显卡状态" data-tip="检测显卡状态"><span class="ico"><i data-ico="cpu" data-size="15"></i></span></button>
+                      <button class="icon-btn sm" id="btn-perf-test" type="button" aria-label="运行性能测试" title="运行性能测试" data-tip="运行性能测试"><span class="ico"><i data-ico="gauge" data-size="15"></i></span></button>
+                    </span>
+                  </div>
+                </div>
+                <div id="set-accel-modes" hidden style="margin-top:8px;padding-left:22px">
+                  <label class="chk"><input type="radio" name="accelmode" value="auto" checked><span>自动分配（有可用显卡时用显卡，否则用 CPU）</span></label>
+                  <label class="chk"><input type="radio" name="accelmode" value="gpu"><span>仅 GPU（强制使用显卡加速）</span></label>
+                  <label class="chk"><input type="radio" name="accelmode" value="cpu"><span>仅 CPU（不使用硬件加速）</span></label>
+                </div>
+                <div id="set-accel-live" hidden style="margin-top:8px;color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent);border-left:3px solid var(--warn);padding:7px 10px;border-radius:4px;line-height:1.6">正在转成文字中。<b>这里改了不会影响正在跑的这一节</b>，会在下一次转成文字时生效。</div>
+                <div class="field-tip" id="set-gpu-hint" style="margin-top:6px"></div>
+                <div class="field-tip" id="perf-result-brief" hidden style="margin-top:8px"></div>
+              </div>
+
+              <div class="pane-divider"></div>
+
+              <div class="field">
+                <div class="tip-anchor">
+                  <span class="switch-label">语音转文字速度</span>
+                  <button class="tip-btn" type="button" data-tip="speed">!</button>
+                  <div class="tip-pop" id="tip-speed">转成文字越快，占用的电脑资源越多；日常使用平衡模式即可。</div>
+                </div>
+                <div style="margin-top:8px">
+                  <label class="chk"><input type="radio" name="transspeed" value="performance"><span><b>性能优先</b> —— 转成文字最快，但会占用较多电脑资源</span></label>
+                  <label class="chk"><input type="radio" name="transspeed" value="balanced" checked><span><b>平衡模式</b> —— 速度与电脑流畅兼顾（推荐）</span></label>
+                  <label class="chk"><input type="radio" name="transspeed" value="quiet"><span><b>静音模式</b> —— 转成文字较慢，但电脑更流畅</span></label>
+                  <div class="field-tip" id="set-speed-hint" style="margin-top:6px"></div>
+                </div>
+              </div>
+
+              <div class="pane-divider"></div>
+
+              <details class="adv-details" id="other-adv-maintenance">
+                <summary>高级与维护：课程记录索引、磁盘占用</summary>
+                <div class="adv-details-body">
+                  <div class="tip-anchor">
+                    <span class="switch-label">课程记录索引</span>
+                    <button class="tip-btn" type="button" data-tip="totalnotes">!</button>
+                    <div class="tip-pop" id="tip-totalnotes">课程记录索引用于提问时快速找到相关记录；可设置检查频率或手动检查完整性。</div>
+                  </div>
+                  <div class="field">
+                    <div class="test-row" style="flex-wrap:nowrap">
+                      <span class="switch-label" style="flex:none">检查频率</span>
+                      <select class="sel" id="set-total-check" style="flex:0 0 auto;min-width:170px">
+                        <option value="0">从不</option>
+                        <option value="1" selected>每次对话前</option>
+                        <option value="3">每 3 次对话前</option>
+                        <option value="5">每 5 次对话前</option>
+                        <option value="10">每 10 次对话前</option>
+                      </select>
+                      <button class="icon-btn sm" id="btn-check-total" type="button" aria-label="检查课程记录完整性" title="检查课程记录完整性" data-tip="检查课程记录完整性"><span class="ico"><i data-ico="shield-check" data-size="15"></i></span></button>
+                    </div>
+                    <div class="field-tip" id="set-total-hint" style="margin-top:6px" hidden></div>
+                    <div class="hint" id="set-total-result" style="margin-top:6px;white-space:pre-wrap"></div>
+                  </div>
+                  <div class="pane-divider"></div>
+                  <div class="pane-title disk-title-row">
+                    <div class="tip-anchor">
+                      <span>磁盘占用</span>
+                      <button class="tip-btn" type="button" data-tip="disk">!</button>
+                      <div class="tip-pop" id="tip-disk">所有数据均存放于程序目录，不写入系统盘</div>
+                    </div>
+                    <span class="pane-title-actions">
+                      <button class="icon-btn sm" id="btn-disk-refresh" type="button" aria-label="刷新磁盘统计" title="刷新磁盘统计" data-tip="刷新磁盘统计"><span class="ico"><i data-ico="refresh" data-size="15"></i></span></button>
+                      <button class="icon-btn sm danger" id="btn-disk-clean" type="button" aria-label="清理缓存" title="清理缓存" data-tip="清理缓存"><span class="ico"><i data-ico="trash" data-size="15"></i></span></button>
+                    </span>
+                  </div>
+                  <div class="field">
+                    <div class="disk-box" id="disk-usage" style="margin-top:6px;font-size:12.5px;line-height:1.7">
+                      <div class="disk-part" id="disk-prog">正在统计…</div>
+                      <div id="disk-tree"></div>
+                    </div>
+                    <pre class="disk-log" id="disk-clean-log" style="display:none"></pre>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn" id="btn-cancel-settings" type="button">取消</button>
+            <button class="btn primary" id="btn-save-settings" type="button">保存</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. 录制课程（系统音频录制 + 录音快捷键） -->
+      <div id="modal-record" class="modal-mask" hidden>
+        <div class="modal record-modal" role="dialog" aria-modal="true" aria-label="录制课程">
+          <div class="modal-head">
+            <span class="modal-title"><span class="ico"><i data-ico="mic" data-size="15"></i></span> 录制课程 · 系统音频</span>
+            <span class="tip-anchor record-tip">
+              <button class="tip-btn" type="button" aria-label="录音说明">!</button>
+              <div class="tip-pop" id="tip-record-note">录音会把电脑正在播放的全部声音一起录下来（包括其他应用的通知音）。开始前请先让课程/视频开始播放。最长 2 小时，可点工具条上变红的「暂停录音」暂停。</div>
+            </span>
+            <button class="modal-close" id="btn-record-close" type="button" data-close title="关闭" aria-label="关闭"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+          </div>
+          <div class="modal-body">
+            <div id="record-hint" class="record-hint"></div>
+            <div id="record-list" class="record-list"></div>
+            <div id="record-note" class="record-note"></div>
+            <div class="record-hotkey">
+              <div class="record-hotkey-row">
+                <span class="record-hotkey-label">录音快捷键</span>
+                <input id="record-hotkey-input" class="hotkey-input" type="text" readonly placeholder="点这里，然后按键盘上的组合键" autocomplete="off" spellcheck="false">
+                <button class="icon-btn" id="btn-record-hotkey-clear" type="button" aria-label="清除快捷键绑定" title="清除快捷键绑定" data-tip="清除快捷键绑定"><span class="ico"><i data-ico="close" data-size="16"></i></span></button>
+              </div>
+              <div id="record-hotkey-hint" class="record-hotkey-hint">点上面的框，然后直接按键盘组合键（例如 Ctrl+Alt+G）即可设置；按 Esc 取消。设置后，在任意界面按该组合键会直接开始/停止录音。</div>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <span class="spacer"></span>
+            <button class="btn primary" id="btn-record-start" type="button">开始录音</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. 导入视频（本地文件 / 拖入 / 视频网址） -->
+      <div id="modal-media" class="modal-mask" hidden>
+        <div class="modal media-modal" role="dialog" aria-modal="true" aria-label="导入视频">
+          <div class="modal-head">
+            <span class="modal-title"><span class="ico"><i data-ico="file" data-size="15"></i></span> 导入视频</span>
+            <button class="modal-close" id="btn-media-close" type="button" data-close title="关闭" aria-label="关闭"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+          </div>
+          <div class="modal-body">
+            <!-- 第104轮（§14）：待转码文件列表并入拖拽虚线框内部，不再另开独立边框盒 -->
+            <div id="media-drop" class="media-drop">
+              <div id="media-drop-empty" class="media-drop-empty">
+                <span class="ico"><i data-ico="file" data-size="26"></i></span>
+                <div class="media-drop-main">把视频或音频文件拖到这里</div>
+                <div class="media-drop-sub">支持 mp4 / mkv / avi / mov / mp3 / wav / m4a / flac 等常见格式</div>
+                <button class="btn" id="btn-media-pick" type="button">选择文件…</button>
+              </div>
+              <div id="media-picked" class="media-picked" hidden>
+                <div class="media-picked-head">
+                  <span id="media-picked-count" class="media-picked-count"></span>
+                  <span class="media-picked-head-actions">
+                    <button class="btn" id="btn-media-pick-more" type="button">选择文件…</button>
+                    <button class="media-picked-clear" id="btn-media-clear" type="button" title="清空列表">清空</button>
+                  </span>
+                </div>
+                <div id="media-picked-list" class="media-picked-list"></div>
+              </div>
+            </div>
+            <div class="media-or"><span>或粘贴视频网址</span></div>
+            <div class="url-field">
+              <input class="input" id="url-input" type="text" spellcheck="false" placeholder="粘贴视频网址，例如 https://www.bilibili.com/video/BV...">
+            </div>
+            <div id="url-hint" class="url-hint" title="支持大多数主流视频网址转码">支持大多数主流视频网址转码</div>
+            <div id="url-status" class="test-result"></div>
+          </div>
+          <div class="modal-foot">
+            <span id="media-status" class="test-result"></span>
+            <span class="spacer"></span>
+            <button class="btn" id="btn-media-cancel" type="button">取消</button>
+            <button class="btn primary" id="btn-media-start" type="button" disabled>开始转成文字</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. 学习工具抽屉（4 专家 + 3 复盘视图，统一单壳；支持 HTML/PPTX/DOCX/XLSX） -->
+      <div id="modal-expert" class="modal-mask" data-drawer hidden>
+        <div class="modal wide expert-modal" role="dialog" aria-modal="true" aria-label="学习工具">
+          <div class="modal-head">
+            <span class="modal-title"><span class="ico"><i data-ico="bot" data-size="15"></i></span> 学习工具</span>
+            <button class="modal-close" id="btn-expert-close" type="button" data-close title="关闭" aria-label="关闭"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+          </div>
+          <div class="modal-body">
+            <nav id="expert-pick" class="expert-pick" aria-label="学习工具导航"></nav>
+            <div id="expert-run" class="expert-run" hidden>
+              <div id="expert-source-bar" class="expert-source-bar" hidden>
+                <label class="field">
+                  <select class="sel" id="expert-source-select" aria-label="素材来源"></select>
+                </label>
+                <button class="btn primary" id="btn-expert-go" type="button">生成</button>
+                <button class="icon-btn danger" id="btn-expert-stop" type="button" hidden aria-label="停止生成" title="停止生成" data-tip="停止生成"><span class="ico"><i data-ico="square" data-size="14"></i></span></button>
+              </div>
+              <div id="expert-form" class="expert-form"></div>
+              <div id="expert-hint" class="expert-hint" hidden></div>
+              <div class="expert-actions">
+                <span class="expert-stage" id="expert-stage"></span>
+                <div id="expert-progress" class="expert-progress" hidden>
+                  <div class="expert-progress-track"><div class="expert-progress-fill" id="expert-progress-fill"></div></div>
+                  <span class="expert-progress-pct" id="expert-progress-pct">0%</span>
+                </div>
+                <button class="icon-btn" id="btn-expert-reset" type="button" hidden aria-label="重置生成状态" title="生成长时间无响应时手动解除锁定" data-tip="重置生成状态（生成长时间无响应时手动解除锁定）"><span class="ico"><i data-ico="rotate-ccw" data-size="16"></i></span></button>
+              </div>
+              <div id="expert-result" class="expert-result" hidden>
+                <div id="expert-checks" class="expert-checks"></div>
+                <div id="expert-out" class="expert-out"></div>
+              </div>
+            </div>
+            <div id="expert-review" class="expert-review" hidden>
+              <div class="outline-pick">
+                <label class="field">
+                  <select class="sel" id="outline-select" aria-label="选一节课"></select>
+                </label>
+                <button class="btn primary" id="btn-outline-build" type="button">生成导图</button>
+              </div>
+              <div id="outline-hint" class="outline-hint"></div>
+              <div id="outline-gesture" class="outline-hint outline-gesture">画布操作：滚轮缩放 · 左键拖动平移（中键或按住空格拖同样可平移） · 双击切换适屏／实际大小</div>
+              <div id="outline-tools" class="outline-tools">
+                <label class="ol-tool"><span>背景</span>
+                  <select id="outline-bg">
+                    <option value="none">跟随主题</option>
+                    <option value="dark">深色</option>
+                    <option value="light">浅色</option>
+                    <option value="paper">米色纸张</option>
+                    <option value="blue">淡蓝</option>
+                  </select>
+                </label>
+                <label class="ol-tool"><span>字体</span>
+                  <select id="outline-font">
+                    <option value="sans">黑体</option>
+                    <option value="serif">宋体</option>
+                    <option value="kai">楷体</option>
+                  </select>
+                </label>
+                <label class="ol-tool" title="导图字号（10~40px），修改后需重新生成"><span>字号</span>
+                  <input class="ol-num" id="outline-fontsize" type="number" min="10" max="40" step="1" value="13">
+                  <span class="ol-unit">px</span>
+                </label>
+                <span class="ol-tool-gap"></span>
+                <span class="zoom-ctl" title="缩放画布（也可按住 Ctrl 滚轮）">
+                  <button class="icon-btn sm" id="btn-zoom-out" type="button" aria-label="缩小导图" title="缩小" data-tip="缩小导图"><span class="ico"><i data-ico="minus" data-size="16"></i></span></button>
+                  <span id="zoom-val">100%</span>
+                  <button class="icon-btn sm" id="btn-zoom-in" type="button" aria-label="放大导图" title="放大" data-tip="放大导图"><span class="ico"><i data-ico="plus" data-size="16"></i></span></button>
+                  <button class="icon-btn sm" id="btn-zoom-fit" type="button" aria-label="适应画布宽度" title="适宽：整张图刚好铺满画布宽度" data-tip="适应画布宽度"><span class="ico"><i data-ico="maximize" data-size="16"></i></span></button>
+                </span>
+                <button class="icon-btn" id="btn-outline-png" type="button" aria-label="导出导图为 PNG 图片" title="导出为 PNG 图片（画布有滚动时先缩小画布，可导出完整导图）" data-tip="导出导图为 PNG 图片"><span class="ico"><i data-ico="download" data-size="16"></i></span></button>
+              </div>
+              <div id="outline-src-banner" class="outline-src-banner" hidden></div>
+              <div id="outline-tree" class="outline-tree"><div class="outline-empty">还没有生成导图</div></div>
+              <div id="summary-pane" class="review-pane" hidden></div>
+              <div id="advice-pane" class="review-pane" hidden></div>
+            </div>
+            <div id="expert-book" class="expert-book" hidden>
+              <div class="book-head">
+                <div class="book-head-row">
+                  <span class="book-heading"><span class="ico"><i data-ico="book" data-size="15"></i></span> 书籍检索</span>
+                  <div class="book-mode-seg" role="group" aria-label="检索方式">
+                    <button class="mode-btn active" id="book-mode-name" type="button" data-book-mode="name">按书名</button>
+                    <button class="mode-btn" id="book-mode-id" type="button" data-book-mode="id">按编号</button>
+                  </div>
+                  <button class="btn primary book-import-btn" id="btn-book-import-header" type="button" aria-label="导入本地书" title="导入本地书" data-tip="导入本地书"><span class="ico"><i data-ico="upload" data-size="15"></i></span><span>导入本地书</span></button>
+                  <input type="file" id="book-import-file" multiple hidden accept=".epub,.pdf,.txt,.md,.markdown,.html,.htm">
+                </div>
+                <div class="book-search-row">
+                  <input class="inp" id="book-query" type="text" maxlength="120" placeholder="输入书名、作者或 ISBN" autocomplete="off" spellcheck="false">
+                  <button class="icon-btn primary" id="btn-book-search" type="button" aria-label="搜索书籍" title="搜索书籍" data-tip="搜索书籍"><span class="ico"><i data-ico="search" data-size="16"></i></span></button>
+                  <button class="icon-btn" id="btn-book-cancel-search" type="button" hidden aria-label="取消搜索" title="取消搜索" data-tip="取消搜索"><span class="ico"><i data-ico="close" data-size="16"></i></span></button>
+                </div>
+                <div class="book-hint" id="book-hint"></div>
+                <div class="book-tabs" role="tablist" aria-label="书籍功能">
+                  <button class="mode-btn active" id="book-tab-search" type="button">在线找书</button>
+                  <button class="mode-btn" id="book-tab-shelf" type="button">我的书架</button>
+                </div>
+              </div>
+              <div id="book-import-result" class="book-import-result" hidden></div>
+              <div id="book-search-panel">
+                <div class="book-tools-row">
+                  <select class="sel" id="book-sort" aria-label="排序">
+                    <option value="relevance">排序：匹配程度</option>
+                    <option value="year">按年份</option>
+                    <option value="popularity">按热度</option>
+                    <option value="rating">按评分</option>
+                    <option value="title">按书名</option>
+                  </select>
+                  <details class="book-filter-details" id="book-filter-details">
+                    <summary id="book-filter-summary">筛选</summary>
+                    <div class="book-filter-panel">
+                      <label class="book-filter-field"><span>阅读方式</span>
+                        <select class="sel" id="book-filter-dl" aria-label="阅读方式">
+                          <option value="">全部</option>
+                          <option value="online">可在线阅读</option>
+                          <option value="catalog">仅来源网址/书目信息</option>
+                        </select>
+                      </label>
+                      <label class="book-filter-field"><span>语言</span>
+                        <select class="sel" id="book-filter-lang" aria-label="语言筛选">
+                          <option value="">全部</option>
+                          <option value="zh">中文</option>
+                          <option value="en">英文</option>
+                        </select>
+                      </label>
+                      <label class="book-filter-field"><span>授权类型</span>
+                        <select class="sel" id="book-filter-rights" aria-label="授权类型筛选">
+                          <option value="">全部授权类型</option>
+                          <option value="public-domain">公版</option>
+                          <option value="open">开放获取</option>
+                          <option value="borrow-only">仅可借阅</option>
+                          <option value="catalog-only">仅书目信息</option>
+                        </select>
+                      </label>
+                      <label class="book-filter-field"><span>搜索历史</span>
+                        <select class="sel" id="book-history-sel" aria-label="搜索历史">
+                          <option value="">搜索历史…</option>
+                        </select>
+                      </label>
+                    </div>
+                  </details>
+                  <span class="book-hint" id="book-page-info"></span>
+                </div>
+                <div id="book-status" class="book-status" hidden></div>
+                <div id="book-summary" class="book-summary" hidden></div>
+                <!-- 第103轮（§7）：在线找书只提供来源网址与在线阅读入口，不提供下载/批量生成入口 -->
+                <div id="book-toolbar" class="book-toolbar" hidden>
+                  <span class="book-count" id="book-selected-count">本应用不提供下载，仅提供来源网址与在线阅读入口</span>
+                  <button class="btn link" id="btn-book-select-all" type="button" hidden>全选</button>
+                  <span class="spacer"></span>
+                  <button class="btn primary" id="btn-book-generate" type="button" disabled hidden>打开来源网址</button>
+                  <button class="btn" id="btn-book-cancel" type="button" hidden>取消</button>
+                </div>
+                <div id="book-list" class="book-list"></div>
+                <div id="book-academic" class="book-academic" hidden></div>
+                <div id="book-external" class="book-external" hidden></div>
+                <div id="book-progress" class="book-progress" hidden></div>
+                <div class="book-more-row">
+                  <button class="btn" id="btn-book-load-more" type="button" hidden>加载更多</button>
+                </div>
+              </div>
+              <div id="book-shelf-panel" class="book-shelf-panel" hidden>
+                <div class="book-filter-row book-shelf-tools">
+                  <select class="sel" id="book-shelf-status" aria-label="书架状态">
+                    <option value="all">全部</option>
+                    <option value="downloaded">已下载</option>
+                    <option value="want">想读</option>
+                    <option value="reading">在读</option>
+                    <option value="finished">读完</option>
+                    <option value="favorite">收藏</option>
+                  </select>
+                  <input class="inp" id="book-shelf-query" type="text" placeholder="书架内搜索书名、作者或标签" maxlength="80">
+                  <button class="icon-btn" id="btn-book-shelf-refresh" type="button" aria-label="刷新书架" title="刷新书架" data-tip="刷新书架"><span class="ico"><i data-ico="refresh" data-size="16"></i></span></button>
+                </div>
+                <div id="book-shelf-status-line" class="book-hint"></div>
+                <div id="book-shelf-list" class="book-list"></div>
+                <details class="book-ft-details" id="book-ft-details">
+                  <summary>在已导入的书中搜索原文</summary>
+                  <div id="book-fulltext-panel">
+                    <div class="book-search-row">
+                      <input class="inp" id="book-fulltext-query" type="text" placeholder="搜索书内原文（至少输入 2 个字）" maxlength="80">
+                      <button class="icon-btn primary" id="btn-book-fulltext-search" type="button" aria-label="搜索书内原文" title="搜索书内原文" data-tip="搜索书内原文"><span class="ico"><i data-ico="search" data-size="16"></i></span></button>
+                      <button class="icon-btn" id="btn-book-index-rebuild" type="button" aria-label="更新书内搜索" title="更新书内搜索" data-tip="更新书内搜索"><span class="ico"><i data-ico="rotate-ccw" data-size="16"></i></span></button>
+                    </div>
+                    <div id="book-index-status" class="book-hint"></div>
+                    <div id="book-fulltext-results" class="book-list"></div>
+                  </div>
+                </details>
+                <details class="book-adv-tools" id="book-shelf-adv">
+                  <summary>更多学习工具（高级）</summary>
+                  <div class="book-adv-body">
+                    <button class="btn" id="btn-book-shelf-backup" type="button">备份书架</button>
+                    <button class="btn" id="btn-book-dedupe" type="button">查重</button>
+                    <button class="btn" id="btn-book-p2-toggle" type="button" hidden>更多</button>
+                  </div>
+                </details>
+              </div>
+            </div>
+            <div class="expert-archive">
+              <div class="expert-archive-head">
+                <span class="field-label">已归档产物</span>
+                <span id="expert-archive-count" class="expert-archive-count"></span>
+                <label class="expert-archive-all"><input type="checkbox" id="expert-archive-select-all"><span>全选</span></label>
+                <button class="btn expert-archive-del" id="btn-expert-archive-delete" type="button" disabled aria-label="删除所选产物" title="删除所选产物" data-tip="删除所选产物"><span class="ico"><i data-ico="trash" data-size="14"></i></span><span id="expert-archive-delete-label">删除所选（0）</span></button>
+                <span class="spacer"></span>
+                <button class="icon-btn" id="btn-expert-dir" type="button" aria-label="打开产物目录" title="打开产物目录" data-tip="打开产物目录"><span class="ico"><i data-ico="folder-open" data-size="16"></i></span></button>
+              </div>
+              <div id="expert-archive-status" class="expert-archive-status" role="status" hidden></div>
+              <div id="expert-archive-list" class="expert-archive-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6. 删除会话确认 -->
+      <div id="modal-del-chat" class="modal-mask confirm-mask" hidden>
+        <div class="modal confirm" role="alertdialog" aria-modal="true" aria-label="删除会话">
+          <div class="modal-head"><span>删除会话</span></div>
+          <div class="modal-body">
+            <div class="confirm-text">会话内容将全部清除，是否删除？</div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn" id="btn-del-chat-cancel" type="button">取消</button>
+            <button class="btn danger" id="btn-del-chat-ok" type="button">确定</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 7. 未保存设置确认 -->
+      <div id="modal-unsaved" class="modal-mask confirm-mask" hidden>
+        <div class="modal confirm" role="alertdialog" aria-modal="true" aria-label="未保存的修改">
+          <div class="modal-head"><span>有未保存的修改</span></div>
+          <div class="modal-body">
+            <div class="confirm-text">设置有未保存的修改：可以保存后离开，也可以不保存直接离开。</div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn" id="btn-unsaved-cancel" type="button">不保存，离开</button>
+            <button class="btn primary" id="btn-unsaved-ok" type="button">保存</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 8. 配置系统环境（统一检测 + 一键下载全部引擎；DirectML 显卡加速独立） -->
+      <div id="modal-setup" class="modal-mask" hidden>
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="配置系统环境">
+          <div class="modal-head"><span>配置系统环境</span></div>
+          <div class="modal-sub">点一次「一键配置全部」即可依次下载并安装转写运行环境、SenseVoice 语音识别模型、下载引擎（yt-dlp + ffmpeg）（已装自动跳过），全部就绪后弹窗会自动收起；本地 OCR 为可选项，可在条目点官方入口。DirectML / GPU 加速开关保持独立，不在此处修改。首次配置大约 5～20 分钟（取决于网速），过程中可以最小化窗口，但不要关掉它。</div>
+          <div class="modal-body env-modal-body">
+            <div id="env-overall" class="env-overall">正在检查系统环境…</div>
+            <div id="env-items" class="env-items" role="list"></div>
+            <details class="adv-details" id="env-log-details"><summary>安装日志</summary><pre id="setup-log" class="setup-log"></pre></details>
+          </div>
+          <div class="modal-foot">
+            <span id="setup-result" class="test-result">等待开始安装…</span>
+            <span class="spacer"></span>
+            <button class="btn" id="btn-env-retry-failed" type="button" hidden>重试失败项</button>
+            <button class="btn primary" id="btn-env-setup-all" type="button">一键配置全部</button>
+            <button class="icon-btn" id="btn-close-setup" type="button" aria-label="关闭" title="关闭" data-tip="关闭"><span class="ico"><i data-ico="close" data-size="16"></i></span></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 9. 转码前性能测试（CPU / GPU / 自动分配 对比） -->
+      <div id="mask-perf" class="modal-mask" hidden>
+        <div class="modal" style="width:620px" role="dialog" aria-modal="true" aria-label="性能测试">
+          <div class="modal-head">
+            <span>开始转码前先做一次性能测试</span>
+            <button class="icon-btn" id="perf-close" type="button" aria-label="关闭性能测试" title="关闭性能测试" data-tip="关闭性能测试"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+          </div>
+          <div class="modal-sub">用一段 120 秒真实语音分别跑三种模式：先加载模型并预热一次，再测模型预热后的单次转写耗时，不含模型加载。测试大约 1~3 分钟；只影响转写速度，不影响界面渲染加速。</div>
+          <div id="perf-body" class="modal-body">
+            <div id="perf-state" class="perf-state">准备中…</div>
+            <table id="perf-table" class="perf-table" hidden>
+              <thead><tr><th>模式</th><th>耗时</th><th>实时率</th><th>引擎</th></tr></thead>
+              <tbody id="perf-rows"></tbody>
+            </table>
+            <div id="perf-note" class="perf-note" hidden></div>
+          </div>
+          <div class="modal-foot">
+            <button class="icon-btn" id="perf-rerun" type="button" disabled aria-label="重新测试" title="重新测试" data-tip="重新测试"><span class="ico"><i data-ico="rotate-ccw" data-size="16"></i></span></button>
+            <button class="btn primary" id="perf-apply" type="button" disabled>应用所选模式</button>
+          </div>
+        </div>
+      </div>
+      <!-- 10. 学习项目 / 统一素材库（M1） -->
+      <div id="modal-projects" class="modal-mask" hidden>
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="学习项目">
+          <div class="modal-head">
+            <span class="modal-title">学习项目</span>
+            <button class="modal-close" type="button" data-close aria-label="关闭"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+          </div>
+          <div class="modal-body" id="proj-root"></div>
+        </div>
+      </div>
+
+      <!-- 11. 学习成果编辑（M2a） -->
+      <div id="modal-artifact" class="modal-mask" hidden>
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="学习成果编辑">
+          <div class="modal-head">
+            <span class="modal-title">学习成果</span>
+            <button class="modal-close" type="button" data-close aria-label="关闭"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+          </div>
+          <div class="modal-body" id="art-root"></div>
+        </div>
+      </div>
+
+      <!-- 12. 模板中心（M2b） -->
+      <div id="modal-templates" class="modal-mask" hidden>
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="模板中心">
+          <div class="modal-head">
+            <span class="modal-title">模板中心</span>
+            <button class="modal-close" type="button" data-close aria-label="关闭"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+          </div>
+          <div class="modal-body" id="tpl-root"></div>
+        </div>
+      </div>
+
+      <!-- 13. 我的学习情况（M2c） -->
+      <div id="modal-profile" class="modal-mask" hidden>
+        <div class="modal" role="dialog" aria-modal="true" aria-label="我的学习情况">
+          <div class="modal-head">
+            <span class="modal-title">角色与学习者画像</span>
+            <button class="modal-close" type="button" data-close aria-label="关闭"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+          </div>
+          <div class="modal-body" id="profile-root"></div>
+        </div>
+      </div>
+
+      <!-- 14. 新建学习项目表单（Bug6 工作区） -->
+      <div id="modal-project-new" class="modal-mask" hidden>
+        <div class="modal" role="dialog" aria-modal="true" aria-label="新建学习项目">
+          <div class="modal-head">
+            <span class="modal-title">新建学习项目</span>
+            <button class="modal-close" type="button" data-close aria-label="关闭"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+          </div>
+          <div class="modal-body" id="new-project-root">
+            <div class="field">
+              <label for="new-project-name">项目名称 <span class="req-mark">*</span></label>
+              <input class="inp" id="new-project-name" type="text" maxlength="120" placeholder="如：机器学习入门" autocomplete="off">
+
+            </div>
+            <div class="field">
+              <div class="new-proj-label">项目类型</div>
+              <div class="new-proj-types" role="radiogroup" aria-label="项目类型">
+                <label class="new-proj-type-card"><input type="radio" name="new-project-type" value="course" checked><span class="new-proj-type-body"><b>课程</b><small>跟着一门网课，素材多为课程日志</small></span></label>
+                <label class="new-proj-type-card"><input type="radio" name="new-project-type" value="book"><span class="new-proj-type-body"><b>书籍</b><small>读一本书，素材多为电子书 / PDF</small></span></label>
+                <label class="new-proj-type-card"><input type="radio" name="new-project-type" value="topic"><span class="new-proj-type-body"><b>课题</b><small>做研究或论文，素材可混搭</small></span></label>
+              </div>
+            </div>
+            <div class="field">
+              <label for="new-project-desc">一句话目标 / 说明（可选）</label>
+              <textarea class="inp" id="new-project-desc" rows="2" maxlength="400" placeholder="如：期末前掌握监督学习与模型评估"></textarea>
+            </div>
+            <div id="new-project-error" class="new-proj-error" role="alert" hidden></div>
+            <div class="new-proj-actions">
+              <button class="btn" id="btn-new-project-cancel" type="button">取消</button>
+              <button class="btn primary" id="btn-new-project-create" type="button">创建</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 15. 移入项目选择器（Bug6） -->
+      <div id="modal-move-project" class="modal-mask" hidden>
+        <div class="modal" role="dialog" aria-modal="true" aria-label="移入学习项目">
+          <div class="modal-head">
+            <span class="modal-title">移入学习项目</span>
+            <button class="modal-close" type="button" data-close aria-label="关闭"><span class="ico"><i data-ico="close" data-size="14"></i></span></button>
+          </div>
+          <div class="modal-body" id="move-project-root">
+            <div class="field-tip" id="move-project-tip">选择项目：</div>
+            <div id="move-project-list" class="move-project-list"></div>
+            <div class="new-proj-actions">
+              <button class="btn" id="btn-move-project-cancel" type="button">取消</button>
+            </div>
+          </div>
+        </div>
       </div>
     </main>
   </div>
 
-  <!-- 浏览器选择 -->
-  <div class="modal-mask" id="modal-browser" hidden>
-    <div class="modal">
-      <div class="modal-head">选择要抓取的浏览器</div>
-      <div class="modal-sub">
-        如果你同时开了多个浏览器或多个网课窗口，这里选哪一个，就只抓哪一个。<br>
-        只有开着调试端口的浏览器才能抓取；没开的会标成黄色，先按提示启动。
-      </div>
-      <div class="modal-body" id="browser-list"></div>
-      <div class="modal-note">
-        <label class="reuse-row">
-          <input type="checkbox" id="opt-reuse" checked>
-          <span>本地已有这节课的日志时直接复用，不再重复下载与转写</span>
-        </label>
-      </div>
-      <div class="modal-foot">
-        <button class="btn" id="btn-refresh">刷新列表</button>
-        <button class="btn" id="btn-cancel-browser">取消</button>
-        <button class="btn primary" id="btn-start-capture" disabled>开始抓取</button>
-      </div>
-    </div>
+  <div id="chat-ctx" class="chat-ctx" hidden>
+    <button class="chat-ctx-item" type="button" data-act="rename">会话重命名</button>
+    <button class="chat-ctx-item" type="button" data-act="move-project" hidden>移入项目…</button>
+    <button class="chat-ctx-item" type="button" data-act="remove-project" hidden>移出项目</button>
+    <button class="chat-ctx-item danger" type="button" data-act="delete">删除会话</button>
+    <button class="chat-ctx-item danger" type="button" data-act="delete-project" hidden>删除项目</button>
   </div>
 
-  <div class="modal-mask" id="modal-settings" hidden>
-    <div class="modal wide">
-      <div class="modal-head">设置</div>
-
-      <div class="tabs" id="settings-tabs">
-        <button class="tab active" data-tab="api">API 设置</button>
-        <button class="tab" data-tab="other">其他设置</button>
+  <script src="icons.js"></script>
+  <script src="vendor/d3.min.js"></script>
+  <script src="vendor/markmap-lib.js"></script>
+  <script src="vendor/markmap-view.js"></script>
+  <script>
+    // MindElixir 异步 import 桥：vendor/MindElixirLite.js（ESM）+ vendor/MindElixirExport.js（UMD）
+    (async () => {
+      try {
+        const mod = await import('./vendor/MindElixirLite.js')
+        const MindElixir = mod.default || mod
+        const MeConst = {
+          LEFT: mod.LEFT,
+          RIGHT: mod.RIGHT,
+          SIDE: mod.SIDE,
+          DOWN: mod.DOWN,
+          THEME: mod.THEME,
+          DARK_THEME: mod.DARK_THEME
+        }
+        try {
+          Object.assign(MindElixir, MeConst)
+          MindElixir.Const = MeConst
+        } catch (e) {}
+        window.MindElixir = MindElixir
+        window.MeConst = MeConst
+        try {
+          const ex = await import('./vendor/MindElixirExport.js')
+          window.MeExport = window.ExportMindmap || (ex && (ex.default || ex)) || {}
+        } catch (e) {
+          window.__meExportError = String((e && e.message) || e)
+        }
+        window.__meReady = true
+      } catch (err) {
+        window.__meError = String((err && err.message) || err)
+      }
+    })()
+  </script>
+  <!-- 命令面板（Ctrl+K）：搜索只筛选，确认才执行；Esc 关闭并恢复焦点 -->
+  <div id="cmdk-mask" class="modal-mask cmdk-mask" hidden>
+    <div class="cmdk" role="dialog" aria-modal="true" aria-label="命令面板">
+      <div class="cmdk-input-row">
+        <span class="ico cmdk-search-ico" aria-hidden="true"><i data-ico="search" data-size="16"></i></span>
+        <input id="cmdk-input" type="text" placeholder="搜索命令或功能…" autocomplete="off" spellcheck="false" aria-label="搜索命令" aria-controls="cmdk-list" aria-expanded="true">
+        <kbd class="cmdk-kbd">Esc</kbd>
       </div>
-
-      <div class="modal-body">
-
-        <!-- ══════════ 第一页：API 设置 ══════════ -->
-        <div class="tab-pane active" id="pane-api">
-
-          <div class="pane-title">对话模型（用来分析课程、回答你的问题）</div>
-
-          <div class="field">
-            <label>API 地址</label>
-            <input id="set-base" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1">
-            <div class="field-tip">要填到 <code>/v1</code> 这一级，<b>不要</b>带 <code>/chat/completions</code>。</div>
-          </div>
-
-          <div class="field">
-            <label>模型名</label>
-            <input id="set-model" placeholder="qwen-plus">
-          </div>
-
-          <div class="field">
-            <label>API Key</label>
-            <input id="set-key" type="password" placeholder="sk-...">
-            <div class="field-tip">只存在你自己的电脑上（<code>data/settings.json</code>），不会上传。</div>
-          </div>
-
-          <div class="field">
-            <label>连接测试</label>
-            <div class="test-row">
-              <button class="btn" id="btn-test-api">🔌 测试对话模型</button>
-              <span class="test-result" id="test-result">用上面填的地址 / 模型名 / Key 真实请求一次，不用先保存</span>
-            </div>
-          </div>
-
-          <div class="pane-divider"></div>
-
-          <div class="pane-title">识图模型（发图片提问时，把图里的文字读出来）</div>
-          <div class="field-tip" style="margin-bottom:10px">
-            普通模型看不懂图，必须用**视觉模型**（如 qwen3-vl-plus、gpt-4o、gemini-2.0-flash）。
-            如果你的识图和对话**不是同一家**，下面三项单独填；否则留空即沿用上面的配置。
-          </div>
-
-          <div class="field">
-            <label>识图模型名</label>
-            <input id="set-vision-model" placeholder="qwen3-vl-plus">
-          </div>
-
-          <div class="field">
-            <label>识图 API 地址 <span class="optional">（留空 = 沿用对话模型）</span></label>
-            <input id="set-vision-base" placeholder="留空则用上面的地址">
-          </div>
-
-          <div class="field">
-            <label>识图 API Key <span class="optional">（留空 = 沿用对话模型）</span></label>
-            <input id="set-vision-key" type="password" placeholder="留空则用上面的 Key">
-          </div>
-
-          <div class="field">
-            <label>识图测试</label>
-            <div class="test-row">
-              <button class="btn" id="btn-test-vision">🖼 测试识图模型</button>
-              <span class="test-result" id="vision-test-result">会真的发一张测试图片过去，验证「这个模型确实能读图」</span>
-            </div>
-            <div class="field-tip">文字模型能通不代表识图能用——很多厂商的文字与视觉模型是两套权限。</div>
-          </div>
-
-        </div>
-
-        <!-- ══════════ 第二页：其他设置 ══════════ -->
-        <div class="tab-pane" id="pane-other">
-
-          <div class="pane-title">转写环境（抓取课程时把语音转成文字）</div>
-          <div class="field">
-            <div class="test-row">
-              <button class="btn" id="btn-setup-transcribe">🧩 安装 / 修复转写环境</button>
-              <span class="test-result" id="transcribe-status">正在检查…</span>
-            </div>
-            <div class="field-tip">点一次就自动装好（约 200MB 组件 + 1.6GB 模型，只需装一次）。</div>
-          </div>
-
-          <div class="pane-divider"></div>
-
-        <div class="pane-title">硬件加速</div>
-        <div class="field">
-          <div class="field-tip" id="gpu-title-tip">
-            <b>仅 NVIDIA 显卡可用</b>（AMD / Intel 集显不支持——底层推理库没有对应后端）。
-            开启后会把音频切两半，<b>CPU 和显卡同时转</b>，比只用 CPU 快不少。
-          </div>
-          <!-- ★ 2026-10-26 合并：删掉「启用硬件加速」复选框。
-               用户指出：「选择自动、仅cpu、仅GPU 已经是在设置硬件加速了」
-               三选一本身就是硬件加速的开关，再加一个复选框等于两套开关控制同一行为。 -->
-          <div id="set-accel-wrap" style="margin-top:10px">
-            <label class="chk" style="margin-bottom:6px" id="accel-wrap-auto">
-              <input type="radio" name="accelmode" value="auto" checked>
-              <span><b>自动（推荐）</b> —— CPU + GPU 同时转，速度最快</span>
-            </label>
-            <label class="chk" style="margin-bottom:6px" id="accel-wrap-gpu">
-              <input type="radio" name="accelmode" value="gpu">
-              <span><b>仅显卡</b> —— 只让 GPU 转，CPU 空出来干别的</span>
-            </label>
-            <label class="chk" id="accel-wrap-cpu">
-              <input type="radio" name="accelmode" value="cpu">
-              <span><b>仅 CPU</b> —— 不用显卡（省电、显卡被游戏占用时选这个）</span>
-            </label>
-          </div>
-          <!-- ★ 2026-10-27：转码进行中时告诉用户「现在改要下次才生效」。
-               两个模式都是 spawn 前读一次设置当命令行参数传下去，中途改对当前任务没用。 -->
-          <div class="field-tip" id="set-accel-live" hidden
-               style="margin-top:8px;color:#c8a24a;background:rgba(200,162,74,.10);
-                      border-left:3px solid #c8a24a;padding:7px 10px;border-radius:4px;
-                      line-height:1.6">
-            ⏳ 正在转码中。<b>这里改了不会影响正在跑的这一节</b>，会在下一次转码时生效。
-          </div>
-          <div class="row" style="margin-top:10px">
-            <button class="btn" id="btn-gpu-status">🔍 检测显卡状态</button>
-            <button class="btn" id="btn-install-gpu">⬇ 下载 GPU 组件</button>
-            <button class="btn" id="btn-perf-test">⚡ 性能测试</button>
-          </div>
-          <div class="field-tip" id="set-gpu-hint" style="margin-top:6px;color:#8b9199"></div>
-          <!-- 性能测试结果表格（2026-10-26 用户要求：依次往下堆叠） -->
-          <div id="perf-result-wrap" hidden style="margin-top:10px">
-            <table class="perf-result-table">
-              <thead>
-                <tr>
-                  <th colspan="3" class="perf-th-center">固定素材测试</th>
-                </tr>
-              </thead>
-              <tbody id="perf-result-body"></tbody>
-            </table>
-          </div>
-        </div>
-        <div class="pane-divider"></div>
-
-        <div class="pane-title">转码速度</div>
-        <div class="field">
-          <div class="field-tip">
-            档位越高转得越快，但电脑越卡。日常用「平衡模式」即可。
-          </div>
-          <label class="chk" style="margin-bottom:6px">
-            <input type="radio" name="transspeed" value="performance">
-            <span><b>性能优先</b> —— 转码最快</span>
-          </label>
-          <label class="chk" style="margin-bottom:6px">
-            <input type="radio" name="transspeed" value="balanced" checked>
-            <span><b>平衡模式</b> —— 速度与流畅兼顾（推荐）</span>
-          </label>
-          <label class="chk">
-            <input type="radio" name="transspeed" value="quiet">
-            <span><b>静音模式</b> —— 转码慢，但电脑几乎不卡</span>
-          </label>
-          <div class="field-tip" id="set-speed-hint" style="margin-top:6px;color:#8b9199"></div>
-        </div>
-
-          <div class="pane-divider"></div>
-
-          <div class="pane-title">磁盘占用</div>
-          <div class="field">
-            <div class="field-tip">所有数据都在程序目录里，没有往 C 盘乱写。</div>
-            <!-- 树状统计表（2026-10-26 用户要求：不用一条条排行展示） -->
-            <div id="disk-usage" class="disk-box">
-              <div id="disk-prog" class="disk-part">正在统计…</div>
-              <div id="disk-tree"></div>
-              <div id="disk-c"></div>
-            </div>
-            <div class="row" style="margin-top:8px">
-              <button class="btn" id="btn-disk-refresh">🔄 重新统计</button>
-              <button class="btn" id="btn-disk-clean">🧹 清理 C 盘残留</button>
-            </div>
-            <pre id="disk-clean-log" class="disk-log" style="display:none"></pre>
-          </div>
-
-        </div>
-
-      </div>
-      <div class="modal-foot">
-        <button class="btn" id="btn-cancel-settings">取消</button>
-        <button class="btn primary" id="btn-save-settings">保存</button>
-      </div>
+      <div id="cmdk-list" class="cmdk-list" role="listbox" aria-label="命令列表"></div>
+      <div class="cmdk-foot"><span>↑ ↓ 选择</span><span>Enter 执行</span><span>Esc 关闭</span></div>
     </div>
   </div>
-
-  <!-- 转写环境安装进度 -->
-  <div class="modal-mask" id="modal-setup" hidden>
-    <div class="modal wide">
-      <div class="modal-head">安装转写环境</div>
-      <div class="modal-sub">
-        正在自动下载并安装，首次大约 5～20 分钟（取决于网速）。过程中可以最小化窗口，但不要关掉它。
-      </div>
-      <pre class="setup-log" id="setup-log"></pre>
-      <div class="modal-foot">
-        <span class="test-result" id="setup-result"></span>
-        <span class="spacer"></span>
-        <button class="btn" id="btn-close-setup">关闭</button>
-      </div>
-    </div>
-  </div>
-
   <script src="app.js"></script>
-    <!-- ═══════════════════════════════════════════════════════════
-         转码前性能测试弹窗（2026-10-26 用户需求）
-         用户原话：
-           「以后打开应用开始转码前先出现一个弹窗，提示开始转码前先做一次性能测试，
-            看3种模式哪种合适，并把测试结果展示出来和模式选择框展示出来
-            并推荐用户选择哪种模式…仅只做推荐，用户想选择其他模式还是可以自行选择」
-         注意：只做推荐，不给"不推荐"的备注说明。
-         ═══════════════════════════════════════════════════════════ -->
-    <div class="modal-mask" id="mask-perf" hidden>
-      <div class="modal" style="width:620px">
-        <div class="modal-head">
-          <span>开始转码前先做一次性能测试</span>
-          <button class="icon-btn" id="perf-close" title="关闭">×</button>
-        </div>
-        <div class="modal-sub">
-          用一段 30 秒合成音频分别跑三种模式，实测哪种最快。测试大约 1~3 分钟。
-        </div>
-        <div class="modal-body" id="perf-body">
-          <div class="perf-state" id="perf-state">准备中…</div>
-          <table class="perf-table" id="perf-table" hidden>
-            <thead>
-              <tr><th>模式</th><th>耗时</th><th>实时率</th><th></th></tr>
-            </thead>
-            <tbody id="perf-rows"></tbody>
-          </table>
-          <div class="perf-note" id="perf-note" hidden></div>
-        </div>
-        <div class="modal-foot">
-          <button class="btn" id="perf-rerun">重新测试</button>
-          <button class="btn primary" id="perf-apply" disabled>应用所选模式</button>
-        </div>
-      </div>
-    </div>
+  <script src="loading-ui.js"></script>
 </body>
 </html>

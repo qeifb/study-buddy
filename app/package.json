@@ -1,18 +1,20 @@
 {
   "name": "study-buddy",
-  "version": "0.6.1",
-  "private": true,
-  "description": "学习通学伴 · 独立应用：抓取网课内容，AI 分析并生成课程日志",
+  "productName": "StudyBuddy",
+  "version": "1.15.6",
+  "description": "学伴答疑",
   "main": "main.js",
   "type": "commonjs",
+  "private": true,
+  "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder --win nsis --config ../build/electron-builder.json",
+    "gate": "node ../tools/check-all.mjs",
+    "check": "node --check main.js && node --check preload.js && node --check close-dialog.js && node --check core/paths.js && node --check core/settings.js && node --check core/expert.js && node --check core/extserver.js && node --check core/safe-open.js && node --check ipc/app.js && node --check ipc/settings.js && node --check renderer/icons.js && node --check renderer/app.js && node --check renderer/loading-ui.js"
   },
-  "author": "",
-  "license": "MIT",
-  "dependencies": {
-    "electron": "^44.0.0"
-  },
-  "icon": "assets/app.ico"
+  "devDependencies": {
+    "electron": "^44.0.0",
+    "electron-builder": "^26.18.0"
+  }
 }

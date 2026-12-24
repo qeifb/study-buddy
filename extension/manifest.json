@@ -1,0 +1,73 @@
+{
+  "manifest_version": 3,
+  "name": "学伴答疑 · 网页助手",
+  "version": "1.3.0",
+  "description": "学伴答疑配套扩展：向本机学伴答疑提问当前网页内容，支持截图提问、整页长图、网页视频嗅探下载转写；学习通课程支持时间戳跳转、专注续播与加密字体还原。",
+  "permissions": ["storage", "tabs", "activeTab", "scripting", "alarms", "webNavigation", "downloads", "debugger"],
+  "host_permissions": ["<all_urls>", "http://127.0.0.1/*", "http://localhost/*"],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "学伴答疑 · 网页助手",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_popup": "popup.html"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["lib/html2canvas.min.js"],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.chaoxing.com/*",
+        "*://*.xuexitong.com/*",
+        "*://*.chaoxing.cn/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": [
+        "typr-lite.js",
+        "md5-mini.js",
+        "font-table.js",
+        "cand-chars.js",
+        "font-decrypt.js",
+        "title-util.js",
+        "content.js",
+        "focus-mode.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": true,
+      "match_origin_as_fallback": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "exclude_matches": [
+        "*://*.chaoxing.com/*",
+        "*://*.xuexitong.com/*",
+        "*://*.chaoxing.cn/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": ["title-util.js", "content.js", "focus-mode.js"],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": true,
+      "match_origin_as_fallback": true
+    }
+  ]
+}

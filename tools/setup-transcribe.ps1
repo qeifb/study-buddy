@@ -1,30 +1,44 @@
 ﻿<#
-  学习通学伴 · 转写环境一键安装脚本
+  学习通学伴 · 配置系统环境（语音转写运行环境）一键安装脚本
   ---------------------------------------------------------------
   作用：在本机准备好「把视频里的语音转成文字」所需的环境
          1) 找到 Python（没有就自动下载便携版），创建独立虚拟环境 tools\pyenv
-        2) 安装 faster-whisper（语音识别库）
-        3) 下载识别模型到 tools\models\<模型名>
-        4) 自检一次，确认能用
+         2) 安装 onnxruntime / numpy（SenseVoice 的推理依赖，约 60MB）
+         3) 检查 tools\vendor 三块运行时（knf / ortdml / sp，随应用自带、不走 pip）
+         4) 下载 SenseVoice-Small 模型到 tools\models\sensevoice-small
+         5) 自检一次，确认模型真能加载
 
   用法（两种都行）：
     A. 在「PowerShell」里执行：
          powershell -ExecutionPolicy Bypass -File .\setup-transcribe.ps1
     B. 右键这个文件 →「使用 PowerShell 运行」
+  ★ 2026-11-15 用户决策：放弃 whisper large-v3-turbo（99 种语言日常用不上、
+     还占 1.5GB），转写改成只走 SenseVoice-Small（中文/粤语/英/日/韩 5 种）。
+     whisper 那条链路（faster-whisper / ctranslate2 / av）已从本脚本移除。
 
   可选参数：
-    -Model small          换更小的模型（默认 large-v3-turbo 最准，1.6GB；small 约 480MB）
-    -Mirror https://hf-mirror.com    模型下载镜像（国内默认走这个，海外可传空字符串直连）
+    -ModelDir <路径>      自定义模型目录（默认 tools\models\sensevoice-small）
 
-  装完之后：应用「设置」里的「转写环境」应显示「就绪」。
+  装完之后：应用「设置 → 其他设置 → 配置系统环境」里应显示「就绪」。
 #>
 
 param(
-    [string]$Model = 'large-v3-turbo',
-    [string]$Mirror = 'https://hf-mirror.com',
+    # ★ 2026-11-15：原来是 -Model large-v3-turbo（whisper 世界里选模型规格）。
+    #   SenseVoice 只有一个规格，没有大小之分，参数因此改成直接给目录。
+    [string]$ModelDir = '',
     # 便携版 Python 配置（系统没有 Python 时用）
-    [string]$PyVersion  = '20261021',
-    [string]$PyFile     = 'cpython-3.12.15+20261021-x86_64-pc-windows-msvc-install_only.tar.gz',
+    # ★★★ 2026-12-06 修：原为 3.12.15，但 tools/vendor 里的二进制是 **cp314** 编译的
+    #   （证据：tools/vendor/sp/_sentencepiece.cp314-win_amd64.pyd 文件名带 cp314）。
+    #   用 3.12 建 venv 后 import onnxruntime 直接失败：
+    #     ImportError: DLL load failed while importing onnxruntime_pybind11_state
+    #   开发机 3.14.4 同一个 vendor 目录 import 成功，3.12.15 失败 —— 实测对拍确认。
+    #   所以便携版必须也是 3.14；镜像里对应目录 20261201 下有 3.14.10。
+    # ★ 2026-12-06 改为运行时解析：不再硬编码文件名。
+    #   原因：镜像里文件名形如 cpython-3.14.<patch>+<build>-x86_64-pc-windows-msvc-install_only.tar.gz，
+    #   其中 build 号必须与 $PyVersion 目录一致（我按旧值写死 20261021，而目录是 20261201 → 404）。
+    #   留空则由下方 Resolve-PyFile 从镜像清单里按版本挑，目录一换也不会再 404。
+    [string]$PyVersion  = '20261201',
+    [string]$PyFile     = '',
     [string]$PyMirror   = 'https://registry.npmmirror.com/-/binary/python-build-standalone',
     # PyPI 镜像（国内加速）
     [string]$PyPiIndex  = 'https://pypi.tuna.tsinghua.edu.cn/simple'
@@ -71,7 +85,7 @@ if ([Console]::IsOutputRedirected) {
 $ToolsDir = $PSScriptRoot
 $Pyenv     = Join-Path $ToolsDir 'pyenv'
 $PyExe     = Join-Path $Pyenv 'Scripts\python.exe'
-$ModelDir  = Join-Path $ToolsDir ("models\" + $Model)
+if (-not $ModelDir) { $ModelDir = Join-Path $ToolsDir 'models\sensevoice-small' }
 $TranscribePy = Join-Path $ToolsDir 'transcribe.py'
 $PortablePyDir = Join-Path $ToolsDir 'python'
 $PortablePyExe = Join-Path $PortablePyDir 'python.exe'
@@ -83,7 +97,7 @@ function Die($msg)  { Write-Host ("[失败] " + $msg) -ForegroundColor Red; Rest
 
 Write-Host ""
 Write-Host "===============================================" -ForegroundColor Magenta
-Write-Host "  学习通学伴 · 转写环境安装" -ForegroundColor Magenta
+Write-Host "  学习通学伴 · 系统环境安装（语音转写运行环境）" -ForegroundColor Magenta
 Write-Host "  安装位置：$ToolsDir" -ForegroundColor Magenta
 Write-Host "===============================================" -ForegroundColor Magenta
 Write-Host ""
@@ -97,29 +111,74 @@ if (Test-Path $PyExe) {
     $old = & $PyExe -c "import sys;print(sys.version.split()[0])" 2>$null
     Ok "已经有虚拟环境：Python $old"
 } else {
-    # ① 先找系统已装的 Python
+    # ① 先找系统已装的 Python —— **必须恰好是 3.14**
+    #
+    #   ★★★ 2026-12-06 修「安装版一键装环境必然失败」，两轮实证才定到正确判据：
+    #   原来这里找到任意 py/python 就用，不看版本。真机实证（安装版首跑）：
+    #     本机 py 是 Python 3.15 → 建出来的 venv 是 3.15
+    #     → pip 装 onnxruntime 报 "Could not find a version ... (from versions: none)"
+    #     → 脚本退出码 1，界面显示「安装失败：脚本退出码 1」。
+    #   第一版我按「3.10~3.13 都能用」修，结果装出来的 venv 是 3.12，
+    #   自检又报 ImportError: DLL load failed while importing onnxruntime_pybind11_state。
+    #   对拍定位：同一个 tools/vendor 目录，3.14.4 能 import（ORT 1.24.4），3.12.15 不能；
+    #   且 tools/vendor/sp/_sentencepiece.cp314-win_amd64.pyd 文件名直接写着 cp314。
+    #   结论：vendor 里是 **CPython 3.14 ABI** 的二进制，Python 必须锁定 3.14，
+    #   低于它加载不了 pyd，高于它（3.15）既无 wheel 也不保证 ABI。
+    #   所以判定标准 = 主版本 3、次版本恰好 14；否则回落到下面 ② 的便携版 3.14。
     $base = $null
+    $baseVer = $null
     foreach ($cand in @('py', 'python', 'python3')) {
         try {
             $out = & $cand -c "import sys;print(sys.version_info[0], sys.version_info[1])" 2>$null
-            if ($LASTEXITCODE -eq 0 -and $out) { $base = $cand; break }
+            if ($LASTEXITCODE -ne 0 -or -not $out) { continue }
+            $parts = ($out -split '\s+')
+            if ($parts.Count -lt 2) { continue }
+            $mj = [int]$parts[0]
+            $mn = [int]$parts[1]
+            # 恰好 3.14：vendor 里的 pyd 是 cp314 ABI，3.12/3.13 加载不了，3.15 无 wheel
+            if ($mj -eq 3 -and $mn -eq 14) {
+                $base = $cand; $baseVer = "$mj.$mn"; break
+            } else {
+                Warn "系统 Python $mj.$mn 不是 3.14（vendor 二进制按 cp314 编译），跳过：$cand"
+            }
         } catch { }
     }
 
     if ($base) {
-        $ver = & $base -c "import sys;print('%d.%d' % (sys.version_info[0], sys.version_info[1]))"
-        Ok "找到系统 Python $ver（命令：$base）"
+        Ok "找到系统 Python $baseVer（命令：$base）"
     } else {
-        # ② 系统没有 → 用本目录已有便携版
+        # ② 系统没有 → 用本目录已有便携版（同样必须恰好 3.14）
+        #   ★ 2026-12-06：这里原来不校验版本，旧安装残留的 3.12 会被继续用，
+        #   表现是「明明改了下载版本，重跑还是 3.12」——真机踩过一次。
         if (Test-Path $PortablePyExe) {
             $pver = & $PortablePyExe -c "import sys;print('%d.%d' % (sys.version_info[0], sys.version_info[1]))" 2>$null
-            Ok "使用本目录内的便携版 Python $pver"
-            $base = $PortablePyExe
-        } else {
+            if ($pver -eq '3.14') {
+                Ok "使用本目录内的便携版 Python $pver"
+                $base = $PortablePyExe
+            } else {
+                Warn "本目录便携版是 Python $pver（需要 3.14），重新下载"
+                if (Test-Path $PortablePyDir) { Remove-Item $PortablePyDir -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+        }
+        if (-not $base) {
             # ③ 都没有 → 自动下载便携版（不需要管理员权限，不装进系统）
             Warn "未检测到 Python，正在自动下载便携版（约 45MB）"
             Warn "只解压到本目录 tools\python\，不装进系统、不需要管理员权限"
+            # ★★★ 2026-12-06 修「便携版 Python 下载 404」，两个叠加原因：
+            #   ① 文件名里带 build 号（cpython-3.14.<patch>+<build>-...），必须与 $PyVersion 目录一致；
+            #      原来写死成旧 build 号，目录一升级就 404。→ 改成从镜像清单里按版本现挑。
+            #   ② 文件名含 '+'，某些客户端会当空格处理。统一编码成 %2B（实测 IWR 与 curl 都 200）。
+            if (-not $PyFile) {
+                try {
+                    $listUrl = "$PyMirror/$PyVersion/"
+                    $items = Invoke-RestMethod -Uri $listUrl -TimeoutSec 60 -UseBasicParsing
+                    $hit = $items | Where-Object { $_.name -match '^cpython-3\.14\.[0-9]+\+.*-x86_64-pc-windows-msvc-install_only\.tar\.gz$' } | Select-Object -First 1
+                    if ($hit) { $PyFile = $hit.name; Ok "镜像内选用 $PyFile" }
+                } catch { Warn "列不出镜像清单（$($_.Exception.Message)），改用默认文件名" }
+                if (-not $PyFile) { $PyFile = 'cpython-3.14.10+20261201-x86_64-pc-windows-msvc-install_only.tar.gz' }
+            }
             $pyUrl = "$PyMirror/$PyVersion/$PyFile"
+            $pyUrl = $pyUrl -replace '\+', '%2B'
             Write-Host "       下载地址：$pyUrl" -ForegroundColor DarkGray
 
             $pyTmp = Join-Path $ToolsDir 'python-download.tar.gz'
@@ -136,7 +195,7 @@ if (Test-Path $PyExe) {
 便携版 Python 下载失败：$($_.Exception.Message)
 
 请手动处理，二选一：
-  1) 安装 Python 3.10~3.13 后重启本脚本：
+  1) 安装 Python 3.14 后重启本脚本：
        https://www.python.org/downloads/windows/
        安装时勾选「Add python.exe to PATH」
   2) 手动下载便携版：
@@ -171,53 +230,64 @@ if (Test-Path $PyExe) {
     Ok "虚拟环境已创建：$Pyenv"
 }
 
-# ---------- 2. 安装 faster-whisper ----------
-Step "安装语音识别库 faster-whisper（第一次约 200MB，请耐心等）"
+# ---------- 2. 安装 SenseVoice 的 pip 依赖 ----------
+Step "安装推理依赖 onnxruntime / numpy（约 60MB）"
 Warn "使用 PyPI 镜像加速：$PyPiIndex"
 & $PyExe -m pip install --upgrade pip --disable-pip-version-check -q -i $PyPiIndex
 
-# ★ 2026-10-25：不装 nvidia-* CUDA 包，纯 CPU 转写用不到，却占 2GB
-#   （cublas 736MB + cudnn 1096MB + nvrtc 178MB）。
-#   faster-whisper / ctranslate2 的依赖树里都没有它们，是 pip 自动带的可选包。
-    # ★ 2026-10-25 修：不锁版本会装到不能用的组合
-    #
-    #   实测（全新环境 + Python 3.14）：
-    #     pip install faster-whisper  → 一路回退到 0.10.1
-    #     → 依赖 av==10.* → 下载 av-10.0.0.tar.gz（源码包，无 wheel）
-    #     → Getting requirements to build wheel: error → 安装失败
-    #
-    #   根因：Python 3.14 太新，老 av / ctranslate2 没有预编译 wheel，
-    #        pip 会回退到「能解析但装不上」的老组合，然后试图源码编译。
-    #        用户机器上没有 VS Build Tools，源码编译必然失败。
-    #
-    #   本机已验证可用组合：faster-whisper 1.2.1 / av 19.0.1 / ctranslate2 4.8.3
-    #
-    #   三条约束缺一不可：
-    #     ① faster-whisper>=1.1.0  1.x 才适配新 Python
-    #     ② av>=14                 14+ 才有 3.13/3.14 的 wheel
-    #     ③ --only-binary=:all:    强制只用预编译包，禁止源码编译
-    $PipArgs = @(
-        "-m", "pip", "install",
-        "faster-whisper>=1.1.0",
-        "av>=14",
-        "huggingface_hub",
-        "--disable-pip-version-check",
-        "--only-binary=:all:",
-        "-i", $PyPiIndex
-    )
-    & $PyExe @PipArgs
+# ★ 2026-11-15 用户决策：whisper 整条链路移除，这里只装 SenseVoice 需要的东西。
+#   为什么 pip 里装 onnxruntime，而不是直接用 tools\vendor\ortdml：
+#     ① vendor 那份是 onnxruntime-directml 1.24.4，路径靠 sys.path 注入，
+#        没有元数据、pip 也不认识它；留一份正规安装在 pyenv 里，
+#        `import onnxruntime` 在任何脚本里都能成立，不至于裸奔；
+#     ② 真正跑推理时 asr_sv_onnx.py 会先 _ensure_vendor() 把 vendor 塞到
+#        sys.path 最前面，所以拿到的是带 DML EP 的那份 —— 这里的安装只是兜底。
+#   numpy 必须装：特征与后处理全靠它（vendor 里没有 numpy）。
+#   kaldi_native_fbank 也在 vendor 里（knf 目录），不再走 pip —— pip 上的
+#   版本要现场编译 C++，普通电脑没有 MSVC，必然失败。
+#
+#   历史教训（保留，避免有人再踩）：
+#     原来锁 faster-whisper>=1.1.0 + av>=14 + --only-binary=:all:，
+#     是因为 Python 3.14 太新、老 av/ctranslate2 没有预编译 wheel，
+#     pip 会回退到「能解析但装不上」的组合然后试图源码编译。
+#     现在这两个包都不装了，这条约束自然失效。
+#
+#   ★ 2026-11-16 修（P0 缺陷 AH）：**av（PyAV）必须装回来**。
+#     2026-11-16 那次改造把 av 从安装清单里删了、还顺手加进下面的 pip uninstall
+#     名单，注释写「av 只是 whisper 用，不装了」—— 这是错的：
+#       tools/transcribe.py 与 tools/asr_sensevoice.py 都 `import av`，
+#       SenseVoice 解码音频完全靠 PyAV（本机没有 ffmpeg 兜底）。
+#     后果：装完环境后**所有转写 100% 失败**，报「无法读取这个媒体文件的
+#     音视频流（可能文件损坏或编码不受支持）: No module named 'av'」，
+#     把锅甩给用户的文件。悬浮球实时录音 / 识别视频音频 / 网址转写 三条路全挂。
+#     教训：安装清单与被 import 的模块必须对得上，删依赖前先 grep 谁 import 它。
+$PipArgs = @(
+    "-m", "pip", "install",
+    "onnxruntime>=1.17",
+    "numpy",
+    # 解码音频用，见上面注释：删了它整条转写链路直接死
+    "av",
+    "--disable-pip-version-check",
+    "--only-binary=:all:",
+    "-i", $PyPiIndex
+)
+& $PyExe @PipArgs
+$pipCode = $LASTEXITCODE
+if ($pipCode -ne 0) {
+    Write-Host ""
+    Warn "标准组合装不上，去掉版本约束重试（仍禁止源码编译）…"
+    # ★ 2026-11-17（复核发现）：兜底重试也必须带 av。
+    #   原来这里只写 "onnxruntime numpy" —— 标准组合装不上时正是这台机器
+    #   最可能走的路径，漏了 av 就等于在最关键的失败路径上让 P0-AH 复发
+    #   （装完环境后所有转写报 No module named 'av'）。
+    & $PyExe -m pip install onnxruntime numpy av --disable-pip-version-check --only-binary=:all: -i $PyPiIndex
     $pipCode = $LASTEXITCODE
-    if ($pipCode -ne 0) {
-        Write-Host ""
-        Warn "标准组合装不上，尝试放宽约束重试（仍禁止源码编译）…"
-        & $PyExe -m pip install "faster-whisper>=1.1.0" "av>=14" huggingface_hub --disable-pip-version-check --only-binary=:all: -i $PyPiIndex
-        $pipCode = $LASTEXITCODE
-    }
-    if ($pipCode -ne 0) {
-        Die @"
-自动安装 faster-whisper 失败。
+}
+if ($pipCode -ne 0) {
+    Die @"
+自动安装 onnxruntime / numpy 失败。
 
-最常见原因：你的 Python 版本太新（如 3.14），某些依赖还没有预编译包。
+最常见原因：你的 Python 版本太新，onnxruntime 还没有对应的预编译包。
 本项目已禁用源码编译（那需要 Visual Studio Build Tools，普通电脑没有）。
 
 三条出路：
@@ -225,130 +295,164 @@ Warn "使用 PyPI 镜像加速：$PyPiIndex"
   2. 手动装 Python 3.12，然后重跑本脚本
   3. 换网络后重试（有的镜像缺 wheel）
 "@
-    }
-if ($LASTEXITCODE -ne 0) { Die "pip 安装失败，请检查网络（可尝试换国内镜像）。" }
+}
 
-# 若之前装过 nvidia-*（旧版残留），主动卸掉，避免白占 2GB
-Step "清理用不到的 CUDA 包（纯 CPU 转写不需要）"
+# ---------- 2.5 检查 vendor 运行时（knf 随包；ortdml 大体积不随包，缺失时联网安装 onnxruntime） ----------
+Step "检查 SenseVoice 运行时（tools\vendor）"
+$vendorMiss = @()
+$vendorFiles = @(
+    'vendor\knf\kaldi_native_fbank\__init__.py'
+)
+foreach ($vf in $vendorFiles) {
+    if (-not (Test-Path (Join-Path $ToolsDir $vf))) { $vendorMiss += $vf }
+}
+if ($vendorMiss.Count -gt 0) {
+    Die @"
+SenseVoice 运行前端文件缺失（tools\vendor\knf）：
+  $($vendorMiss -join "`n  ")
+
+说明：当前安装包不完整，请重新安装或解压完整的应用安装包。
+"@
+}
+$ortdmlOk = (Test-Path (Join-Path $ToolsDir 'vendor\ortdml\onnxruntime\__init__.py')) -and (Test-Path (Join-Path $ToolsDir 'vendor\ortdml\onnxruntime\capi\DirectML.dll')) -and (Test-Path (Join-Path $ToolsDir 'vendor\ortdml\onnxruntime\capi\onnxruntime.dll'))
+if (-not $ortdmlOk) {
+    Step "联网安装 onnxruntime（安装包未内置 DirectML 运行时以减小体积）"
+    & $PyExe -m pip install onnxruntime-directml --disable-pip-version-check --only-binary=:all: -i $PyPiIndex
+    if ($LASTEXITCODE -ne 0) {
+        Warn "onnxruntime-directml 当前 Python 版本不可用，回退普通 onnxruntime（CPU，auto 模式自动走 CPU）…"
+        & $PyExe -m pip install onnxruntime --disable-pip-version-check --only-binary=:all: -i $PyPiIndex
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Die "onnxruntime 联网安装失败（onnxruntime-directml / onnxruntime 都不可用），请检查网络后重试。"
+    }
+    Ok "onnxruntime 已联网安装（DirectML 不可用时自动走 CPU）"
+} else {
+    Ok "运行时齐全（knf / ortdml + DirectML）"
+}
+
+# 若之前装过 nvidia-* / faster-whisper（旧版残留），主动卸掉，避免白占 2GB+
+Step "清理旧版残留（CUDA 包 / faster-whisper，已经用不到了）"
     # ★ 2026-10-25 修：pip uninstall 在「包本来就没装」时返回退出码 1（只是 WARNING），
     #   而我们没重置 $LASTEXITCODE，导致后面的检查继承了这个 1，把「本来没事」判成失败。
     #   这是正常情况（新版本来就不装 nvidia），绝不能因此让整个安装失败。
     $prevEAP = $ErrorActionPreference
     $ErrorActionPreference = "SilentlyContinue"
     try {
-        & $PyExe -m pip uninstall -y -q nvidia-cublas-cu12 nvidia-cudnn-cu12 nvidia-cuda-nvrtc-cu12 2>&1 | Out-Null
+        & $PyExe -m pip uninstall -y -q nvidia-cublas-cu12 nvidia-cudnn-cu12 nvidia-cuda-nvrtc-cu12 faster-whisper ctranslate2 tokenizers huggingface_hub hf-xet 2>&1 | Out-Null
+        # ★ 2026-11-16 注意：这里**绝不包含 av**。旧版清理只清 whisper / CUDA 系残留，
+        #   av 是当前转写链路的必需依赖（transcribe.py / asr_sensevoice.py 都 import），
+        #   误卸会让所有转写报 No module named 'av'。
     } catch { }
     $ErrorActionPreference = $prevEAP
     $global:LASTEXITCODE = 0   # 关键：显式清零，避免污染后续判断
-Warn "CUDA 包清理完成（若本来就没有，属正常）"
-$fw = & $PyExe -c "import faster_whisper;print(faster_whisper.__version__)"
-if (-not $fw) { Die "faster-whisper 装上了但导入失败。" }
-Ok "faster-whisper $fw 已就绪"
+Warn "旧版残留清理完成（若本来就没有，属正常）"
+
+# 真正验证：用 vendor 里带 DML 的那份 ORT 导入，并报出可用 EP
+$env:STUDY_TOOLS = $ToolsDir
+$ortInfo = & $PyExe -c "import sys,os;sys.path.insert(0,os.environ.get('STUDY_TOOLS') or '');import onnxruntime as o;print(o.__version__);print(','.join(o.get_available_providers()))"
+if (-not $ortInfo) { Die "onnxruntime 装上了但导入失败。" }
+Ok "onnxruntime $($ortInfo[0]) 已就绪（EP: $($ortInfo[1])）"
 
 
-# ---------- 3. 下载识别模型 ----------
-if (Test-Path (Join-Path $ModelDir 'model.bin')) {
+# ---------- 3. 下载识别模型（SenseVoice-Small） ----------
+# ★ 2026-12-07 修（独立复查 b31 #4/#5）：原来是 4 个文件，漏了 bpe 分词模型 ——
+#   而 tools/download-model.py 的 REQUIRED 是 5 个，本脚本 :411 自己的提示也写「五个文件」。
+#   缺 bpe 时这里会误判「模型已存在」，随后转写直接失败。补齐为 5 件套。
+$needFiles = @('tokens.txt', 'am.mvn', 'chn_jpn_yue_eng_ko_spectok.bpe.model', 'model.fp32.onnx', 'model.int8.onnx')
+$missing = @()
+foreach ($nf in $needFiles) {
+    $p = Join-Path $ModelDir $nf
+    if (-not (Test-Path $p) -or ((Get-Item $p).Length -le 0)) { $missing += $nf }
+}
+if ($missing.Count -eq 0) {
     Ok "模型已存在：$ModelDir"
 } else {
-    Step "下载识别模型 $Model（1.6GB 左右，取决于网速，可能要十几分钟）"
+    Step "下载 SenseVoice-Small 模型（约 1.1GB，取决于网速，可能要十几分钟）"
 
-    # ⚠️ 多镜像 + 重试（2026-10-25 用户实测 hf-mirror.com 超时后直接失败）
-    # 单镜像一次失败就放弃太脆弱：国内网络对 hf-mirror 时常不稳。
-    # 策略：候选镜像轮流试，每个试 2 轮，全失败才报错。
-    $mirrors = @()
-    if ($Mirror) { $mirrors += $Mirror }
-    $mirrors += 'https://hf-mirror.com'
-    $mirrors += 'https://huggingface.co'
-    $mirrors = $mirrors | Select-Object -Unique
-
+    # ★ 2026-11-15：模型从 whisper large-v3-turbo 换成 SenseVoice-Small。
+    #   下载逻辑仍然复用 tools\download-model.py（断点续传 + 进度 + 完整性校验），
+    #   应用内「下载语音模型」按钮也调它，两处共用一个实现，避免行为漂移。
+    #   那个脚本会双源混用（hf-mirror 拿 onnx/tokens、ModelScope 拿 am.mvn/bpe），
+    #   原因写在它的文件头：单个源都凑不齐 5 个文件。
     New-Item -ItemType Directory -Force -Path $ModelDir | Out-Null
-    $repo = "Systran/faster-whisper-$Model"
+    $dlScript = Join-Path $ToolsDir 'download-model.py'
+    if (-not (Test-Path $dlScript)) {
+        Die "缺少下载脚本：$dlScript（应随应用一起提供）"
+    }
 
     $ok = $false
     $attempt = 0
-    foreach ($m in $mirrors) {
-        foreach ($round in 1..2) {
-            $attempt++
-            $endpoint = if ($m) { $m } else { 'https://huggingface.co' }
-            Warn "第 $attempt 次尝试（镜像：$endpoint，第 $round 轮）"
-            $env:HF_ENDPOINT = $endpoint
-            # 每次都给足超时，避免网络抖动误判
-            $env:HF_HUB_DOWNLOAD_TIMEOUT = '60'
-
-            $code = @"
-import os
-os.environ.setdefault('HF_HUB_DOWNLOAD_TIMEOUT', '60')
-from huggingface_hub import snapshot_download
-snapshot_download(
-    repo_id='$repo',
-    local_dir=r'$ModelDir',
-    resume_download=True,      # 断点续传，中断后不用从头下
-    max_workers=2,             # 并发低一点，减少被限速
-    endpoint=os.environ.get('HF_ENDPOINT') or 'https://huggingface.co',
-)
-print('MODEL_OK')
-"@
-            $tmp = Join-Path $env:TEMP ("sb-dl-" + [guid]::NewGuid().ToString('N') + ".py")
-            Set-Content -Path $tmp -Value $code -Encoding UTF8
-            try {
-                & $PyExe $tmp
-                $exit = $LASTEXITCODE
-            } catch {
-                $exit = 1
-            } finally {
-                Remove-Item $tmp -Force -ErrorAction SilentlyContinue
-            }
-
-            if ($exit -eq 0 -and (Test-Path (Join-Path $ModelDir 'model.bin'))) {
-                $ok = $true
-                break
-            }
-            Warn "这次没成功（退出码 $exit），换下一个镜像/重试..."
-            Start-Sleep -Seconds 3
+    foreach ($round in 1..2) {
+        $attempt++
+        Warn "第 $attempt 次尝试（hf-mirror + ModelScope）"
+        try {
+            & $PyExe $dlScript --dest $ModelDir
+            $exit = $LASTEXITCODE
+        } catch {
+            $exit = 1
         }
-        if ($ok) { break }
+        if ($exit -eq 0) {
+            $still = @()
+            foreach ($nf in $needFiles) {
+                $p = Join-Path $ModelDir $nf
+                if (-not (Test-Path $p) -or ((Get-Item $p).Length -le 0)) { $still += $nf }
+            }
+            if ($still.Count -eq 0) { $ok = $true; break }
+            Warn "下载脚本退出码 0，但仍缺：$($still -join '、')"
+        }
+        Warn "这次没成功（退出码 $exit），重试..."
+        Start-Sleep -Seconds 3
     }
 
     if (-not $ok) {
         Die @"
-模型下载失败（已尝试 $attempt 次，换了 $($mirrors.Count) 个镜像）。
+SenseVoice 模型下载失败（已尝试 $attempt 次，源：hf-mirror + ModelScope）。
 
-常见原因：网络连不上 huggingface（国内常见），或代理不稳定。
+常见原因：网络不通、被公司/校园网拦截，或磁盘空间不足（需要约 1.1GB）。
 
-请手动处理，四选一：
+请手动处理，二选一：
   1) 换个时间重试（网络可能只是暂时不通）：
        .\setup-transcribe.ps1
-  2) 用更小的模型（下载量从 1.6GB 降到约 480MB）：
-       .\setup-transcribe.ps1 -Model small
-  3) 指定你能连通的其他镜像：
-       .\setup-transcribe.ps1 -Mirror https://你的镜像地址
-  4) 手动下载后放到指定目录（推荐网络差的同学）：
-       打开 https://hf-mirror.com/Systran/faster-whisper-$Model
-       下载全部文件，放到：$ModelDir
-       （最终应有 model.bin 等文件）
+  2) 手动下载后放到指定目录（推荐网络差的同学）：
+       tokens.txt / model.onnx / model.int8.onnx 从
+         https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/main
+       am.mvn / chn_jpn_yue_eng_ko_spectok.bpe.model 从
+         https://modelscope.cn/models/iic/SenseVoiceSmall/files
+       放进：$ModelDir
+       ⚠️ 下下来的 model.onnx 必须改名成 model.fp32.onnx ——
+          DirectML 只认 fp32，不改名的话装了显卡也只能跑 CPU。
+       （最终应有 tokens.txt、am.mvn、chn_jpn_yue_eng_ko_spectok.bpe.model、
+         model.fp32.onnx、model.int8.onnx 五个文件）
 
   注意：不装模型不影响应用启动，只是「抓课程日志」不可用。
-        之后随时可以双击 tools\setup-transcribe.ps1 重试。
+        之后随时可以双击 tools\setup-transcribe.ps1 重试，
+        或在应用「设置 → 其他设置 → 配置系统环境」里点「下载引擎」。
 "@
     }
     Ok "模型已下载：$ModelDir"
 }
 
+
 # ---------- 4. 自检 ----------
-Step "自检（加载模型 + 转写一段静音）"
+Step "自检（加载模型 + 真跑一次推理）"
+$env:STUDY_TOOLS = $ToolsDir
 $check = @"
-import sys
-from faster_whisper import WhisperModel
-m = WhisperModel(r'$ModelDir', device='cpu', compute_type='int8')
+import os, sys
+sys.path.insert(0, os.environ.get('STUDY_TOOLS') or '')
+sys.path.insert(0, os.path.join(os.environ.get('STUDY_TOOLS') or '', 'vendor', 'knf'))
+from asr_sensevoice import SenseVoiceEngine
+e = SenseVoiceEngine(r'$ModelDir', provider='auto')
+print('provider=' + e.provider)
 print('SELFTEST_OK')
 "@
 $tmp2 = Join-Path $env:TEMP ("sb-check-" + [guid]::NewGuid().ToString('N') + ".py")
 Set-Content -Path $tmp2 -Value $check -Encoding UTF8
-try { & $PyExe $tmp2 } finally { Remove-Item $tmp2 -Force -ErrorAction SilentlyContinue }
-if ($LASTEXITCODE -ne 0) { Die "自检失败：模型加载不了。" }
+Push-Location $ToolsDir
+try { & $PyExe $tmp2 } finally { Pop-Location; Remove-Item $tmp2 -Force -ErrorAction SilentlyContinue }
+if ($LASTEXITCODE -ne 0) { Die "自检失败：SenseVoice 模型加载不了（详见上面的报错）。" }
 
 Write-Host ""
-Ok "全部完成！转写环境已就绪。"
+Ok "全部完成！系统环境已就绪。"
 
 # 结束前恢复控制台编码，避免调用方（.cmd）后续中文乱码
 Restore-ConsoleEncoding

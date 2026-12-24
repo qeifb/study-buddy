@@ -1,47 +1,151 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
-<meta charset="utf-8">
-<title>关闭设置</title>
-<style>
-  body { font: 14px/1.7 system-ui, "Microsoft YaHei"; background: #1b1c1f; color: #e8eaed; padding: 20px; margin: 0; }
-  h3 { margin: 0 0 12px; font-size: 15px; }
-  label { display: flex; align-items: center; gap: 8px; padding: 7px 0; cursor: pointer; }
-  input[type=radio], input[type=checkbox] { cursor: pointer; }
-  .box { border: 1px solid #33363b; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
-  .btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
-  button { padding: 7px 16px; border-radius: 8px; border: 1px solid #33363b; background: #2a2c31; color: #e8eaed; font: inherit; cursor: pointer; }
-  button.primary { background: #4d6bfe; border-color: #4d6bfe; color: #fff; }
-</style>
+  <meta charset="UTF-8">
+  <title>关闭设置</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #18191d;
+      --surface: #1c1e22;
+      --line: rgba(255, 255, 255, .07);
+      --line-strong: rgba(255, 255, 255, .13);
+      --hover: rgba(255, 255, 255, .045);
+      --text: #e8eaed;
+      --text-dim: #a8aeb6;
+      --text-faint: #8b9199;
+      --accent: #4560e8;
+      --accent-hover: #5468f0;
+      --btn: #212328;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f7f8fa;
+      --surface: #ffffff;
+      --line: rgba(0, 0, 0, .14);
+      --line-strong: rgba(0, 0, 0, .24);
+      --hover: rgba(0, 0, 0, .06);
+      --text: #15181c;
+      --text-dim: #414850;
+      --text-faint: #5f6670;
+      --accent: #3b5bf5;
+      --accent-hover: #2f4de0;
+      --btn: #ffffff;
+    }
+    html, body { overflow: hidden; }
+    * { box-sizing: border-box; }
+    body {
+      font: 13.5px/1.5 system-ui, "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+      margin: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+    .lead {
+      margin: 0 0 8px;
+      font-size: 12.5px;
+      color: var(--text-dim);
+    }
+    .box {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 0;
+      cursor: pointer;
+      user-select: none;
+    }
+    input[type="radio"], input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      accent-color: var(--accent);
+      flex: none;
+      cursor: pointer;
+    }
+    .glabel {
+      margin: 0 0 5px 2px;
+      font-size: 12px;
+      color: var(--text-dim);
+      font-weight: 500;
+    }
+    .btns {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    button {
+      padding: 6px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line-strong);
+      background: var(--btn);
+      color: var(--text);
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover { background: var(--hover); }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    button:focus-visible, input:focus-visible {
+      outline: 2px solid var(--accent-hover);
+      outline-offset: 2px;
+    }
+  </style>
 </head>
 <body>
-  <h3>关闭设置</h3>
+  <p class="lead">关闭窗口时希望怎么做？</p>
   <div class="box">
     <label><input type="radio" name="act" value="tray" checked> 最小化到托盘，不退出客户端</label>
     <label><input type="radio" name="act" value="quit"> 退出程序</label>
     <label><input type="checkbox" id="remember"> 保存设置，不再提醒</label>
   </div>
-  <h3>其他设置</h3>
+  <div class="glabel">其他设置</div>
   <div class="box">
     <label><input type="checkbox" id="autostart"> 开机时自动启动</label>
   </div>
   <div class="btns">
-    <button onclick="done(false)">取消</button>
-    <button class="primary" onclick="done(true)">确定</button>
+    <button type="button" onclick="done(false)">取消</button>
+    <button class="primary" type="button" onclick="done(true)">确定</button>
   </div>
   <script>
     function done(ok) {
-      const act = document.querySelector('input[name=act]:checked').value
-      const remember = document.getElementById('remember').checked
-      const autostart = document.getElementById('autostart').checked
-      if (window.closeDialog) {
-        window.closeDialog.submit(ok ? { act, remember, autostart } : null)
+      var checked = document.querySelector('input[name="act"]:checked')
+      var payload = ok
+        ? {
+            act: checked ? checked.value : 'tray',
+            remember: document.getElementById('remember').checked,
+            autostart: document.getElementById('autostart').checked,
+          }
+        : null
+      if (window.closeDialog && typeof window.closeDialog.submit === 'function') {
+        window.closeDialog.submit(payload)
       } else {
         window.close()
       }
     }
-    // Esc 等价于取消
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') done(false) })
+    ;(function () {
+      var query = new URLSearchParams(location.search)
+      if (query.get('theme') === 'light') document.documentElement.setAttribute('data-theme', 'light')
+      document.getElementById('autostart').checked = query.get('autostart') === '1'
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') done(false)
+      })
+    })()
   </script>
 </body>
 </html>

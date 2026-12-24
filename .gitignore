@@ -1,24 +1,42 @@
 # 依赖
 node_modules/
 
-# 个人数据：绝对不能上传
-_data/
+# 用户数据与运行目录（绝不能上传）
 data/
+_data/
 runtime/
 browser-profile/
+exports/
+app/exports/
 
-# 转写环境（体积大，用 tools/setup-transcribe.ps1 现装）
+# 构建产物
+dist/
+dist-*/
+build/builder-debug.yml
+*.blockmap
+
+# 大体积运行时（用应用内「配置系统环境」现装）
 tools/pyenv/
 tools/models/
+tools/ocr_py/
+tools/vendor/ortdml/
+tools/vendor/sp/
+tools/vendor/knf/**/__pycache__/
+*.exe
+*.dll
+*.pyd
 
 # 日志与临时文件
 *.log
+*.tmp
+.tmp/
 _*.js
 _*.mjs
 _*.cmd
 _shot*.png
-*.tmp
-.tmp/
+*.wav
+*.pyc
+__pycache__/
 
 # 系统
 Thumbs.db

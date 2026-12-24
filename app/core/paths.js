@@ -1,69 +1,97 @@
-/**
- * 统一路径解析（2026-10-22 把应用整体迁到 E 盘时引入）。
- *
- * 目录布局（<root> 默认是 app 目录的上一级）：
- *   <root>\app              源代码 + node_modules
- *   <root>\data             用户数据：chats.json / settings.json / course-logs / main.log
- *   <root>\runtime          Electron userData（锁文件、缓存、Local Storage）
- *   <root>\browser-profile  专用浏览器 profile（不碰用户日常浏览器）
- *   <root>\tools            转写环境：pyenv / transcribe.py / models
- *
- * 迁移前这些散在四个地方：%LOCALAPPDATA%\study-buddy、%APPDATA%\study-buddy、
- * %LOCALAPPDATA%\study-buddy-app、%LOCALAPPDATA%\dsh-study-companion。
- * 分散的直接后果是「两套 chats.json 同时存在」和「C 盘被视频/模型撑满」。
- * 现在全部收在 <root> 下，整个文件夹搬到别的盘也能直接用。
- *
- * 可用环境变量 STUDY_BUDDY_HOME 覆盖根目录（便携版/多实例场景）。
- */
+'use strict'
+
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 
-/** <root>\app */
 const APP_DIR = path.resolve(__dirname, '..')
+const APP_ID = 'com.studybuddy.app'
 
-/** 真的写一个文件再删掉，避免只看目录存在就误判 */
-function canWrite(dir) {
+// 真写一个 .wtest-<pid> 再删，避免只靠 existsSync 把不可写目录当成可用
+function isWritableDir(dir) {
   try {
     fs.mkdirSync(dir, { recursive: true })
-    const t = path.join(dir, `.wtest-${process.pid}`)
-    fs.writeFileSync(t, 'x')
-    fs.rmSync(t, { force: true })
+    const probe = path.join(dir, `.wtest-${process.pid}`)
+    fs.writeFileSync(probe, 'ok')
+    fs.unlinkSync(probe)
     return true
   } catch {
     return false
   }
 }
 
-function pickRoot() {
-  const candidates = [
-    process.env.STUDY_BUDDY_HOME,
-    path.dirname(APP_DIR), // <root>\app -> <root>
-    APP_DIR,               // 便携版：exe 与 app 同层
-  ].filter(Boolean)
-
-  for (const c of candidates) {
-    const abs = path.resolve(c)
-    if (canWrite(abs)) return abs
+// 数据根顺序：STUDY_BUDDY_HOME → 打包态 %LOCALAPPDATA%\study-buddy → 开发态 app 上一级 → APP_DIR
+function resolveRoot() {
+  const candidates = []
+  const envHome = process.env.STUDY_BUDDY_HOME
+  if (typeof envHome === 'string' && envHome.trim()) {
+    candidates.push({ dir: path.resolve(envHome.trim()), source: 'env' })
   }
-  return path.resolve(path.dirname(APP_DIR))
+  const isPackaged = !!process.versions.electron && !process.defaultApp
+  if (isPackaged) {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
+    candidates.push({ dir: path.join(localAppData, 'study-buddy'), source: 'packaged' })
+  }
+  candidates.push({ dir: path.dirname(APP_DIR), source: 'dev' })
+  candidates.push({ dir: APP_DIR, source: 'fallback' })
+  for (const candidate of candidates) {
+    if (isWritableDir(candidate.dir)) return candidate
+  }
+  return { dir: APP_DIR, source: 'fallback-unwritable' }
 }
 
-const ROOT = pickRoot()
-const DATA_DIR = canWrite(path.join(ROOT, 'data'))
-  ? path.join(ROOT, 'data')
-  : path.join(APP_DIR, '_data') // 沙箱里启动时的兜底
-const RUNTIME_DIR = path.join(ROOT, 'runtime')
-const BROWSER_PROFILE_DIR = path.join(ROOT, 'browser-profile')
-const TOOLS_DIR = path.join(ROOT, 'tools')
-const NOTES_DIR = path.join(DATA_DIR, 'course-logs')
+let cachedRoot = null
+
+function getRootInfo() {
+  if (!cachedRoot) cachedRoot = resolveRoot()
+  return cachedRoot
+}
+
+function getRoot() {
+  return getRootInfo().dir
+}
+
+function getDataDir() {
+  return path.join(getRoot(), 'data')
+}
+
+function getRuntimeDir() {
+  return path.join(getRoot(), 'runtime')
+}
+
+function getAppLogPath() {
+  return path.join(getDataDir(), 'app.log')
+}
+
+function getSettingsPath() {
+  return path.join(getDataDir(), 'settings.json')
+}
+
+function getLogsDir() {
+  return path.join(getDataDir(), 'log')
+}
+
+function ensureDirs() {
+  const data = getDataDir()
+  const runtime = getRuntimeDir()
+  const logs = getLogsDir()
+  for (const dir of [data, runtime, logs]) {
+    fs.mkdirSync(dir, { recursive: true })
+  }
+  return { data, runtime, logs }
+}
 
 module.exports = {
   APP_DIR,
-  ROOT,
-  DATA_DIR,
-  RUNTIME_DIR,
-  BROWSER_PROFILE_DIR,
-  TOOLS_DIR,
-  NOTES_DIR,
-  canWrite,
+  APP_ID,
+  resolveRoot,
+  getRootInfo,
+  getRoot,
+  getDataDir,
+  getRuntimeDir,
+  getAppLogPath,
+  getSettingsPath,
+  getLogsDir,
+  ensureDirs,
+  isWritableDir,
 }

@@ -1,0 +1,104 @@
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.studybuddy.app",
+  "productName": "StudyBuddy",
+  "asar": true,
+  "compression": "maximum",
+  "electronLanguages": ["zh-CN", "en-US"],
+  "afterPack": "./build-hooks/after-pack.cjs",
+  "directories": {
+    "output": "../dist",
+    "buildResources": "../build"
+  },
+  "files": [
+    "**/*",
+    "assets/**/*",
+    "!**/node_modules/**",
+    "!**/*.md",
+    "!**/package-lock.json",
+    "!**/*.map",
+    "!**/_tmp-*",
+    "!**/qa/**",
+    "!dist-out/**",
+    "!dist-*/**",
+    "!NVIDIA Corporation/**",
+    "!*.log",
+    "!build/**",
+    "!build-hooks/**",
+    "!exports/**",
+    "!**/__pycache__/**",
+    "!**/*.pyc"
+  ],
+  "extraResources": [
+    {
+      "from": "../extension",
+      "to": "extension",
+      "filter": [
+        "manifest.json",
+        "background.js",
+        "typr-lite.js",
+        "md5-mini.js",
+        "font-table.js",
+        "cand-chars.js",
+        "font-decrypt.js",
+        "title-util.js",
+        "content.js",
+        "focus-mode.js",
+        "popup.html",
+        "popup.js",
+        "popup.css",
+        "lib/html2canvas.min.js",
+        "icons/icon16.png",
+        "icons/icon32.png",
+        "icons/icon48.png",
+        "icons/icon128.png"
+      ]
+    },
+    {
+      "from": "assets",
+      "to": "assets"
+    },
+    {
+      "from": "../tools",
+      "to": "tools",
+      "filter": [
+        "*.py",
+        "*.ps1",
+        "vendor/knf/**",
+        "!**/__pycache__/**",
+        "!**/*.pyc"
+      ]
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "dir",
+        "arch": [
+          "x64"
+        ]
+      },
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "assets/app.ico"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "perMachine": false,
+    "deleteAppDataOnUninstall": false,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "学伴答疑",
+    "artifactName": "StudyBuddy-${version}-setup.${ext}",
+    "installerIcon": "assets/app.ico",
+    "uninstallerIcon": "assets/app.ico",
+    "warningsAsErrors": false,
+    "include": "../build/installer.nsh"
+  }
+}
