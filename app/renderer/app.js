@@ -10478,8 +10478,8 @@
     const ext = `${extColorKey(s.extColor)}:${extFontKey(s.extFont)}:${extSizeKey(s.extFontSize)}`
     const src = outlineSourceTag(file || _outlineFile)
     return [
-      // s23：导图样式版本（一级分支背景色与分支连线颜色一致；根保留蓝底白字、仅末级文本框透明；总主题不换行），旧样式位图缓存自动重绘
-      'v' + ver, 's23', mode, theme, String(s.model || '').trim().slice(0, 24), ext,
+      // s24：扩展要点字号/字体在布局阶段生效（修复连线穿过文字与换行错位），旧位图缓存自动重绘
+      'v' + ver, 's24', mode, theme, String(s.model || '').trim().slice(0, 24), ext,
       look, font, size + 'px', src, base,
     ].join('__').replace(/[\\/:*?"<>|]/g, '_').slice(0, 170)
   }
@@ -10988,6 +10988,32 @@
       borderRadius: '6px',
       padding: '4px 8px',
     }
+    // 扩展要点字号/字体必须在建树阶段就写入节点内联样式，让 MindElixir 首次布局按真实尺寸测量；
+    // 否则布局完成后再套用更大字号/不同字体会换行错位，连线穿过文字。
+    const sizeEl = document.getElementById('outline-fontsize')
+    const basePx = Math.max(10, Math.min(40, Number(sizeEl && sizeEl.value) || 13))
+    const fontEl = document.getElementById('outline-font')
+    const fontKey = (fontEl && fontEl.value) || 'sans'
+    const stacks = {
+      sans: '"Microsoft YaHei", "PingFang SC", sans-serif',
+      serif: 'SimSun, "Songti SC", serif',
+      kai: 'KaiTi, "Kaiti SC", STKaiti, serif',
+    }
+    const baseFont = stacks[fontKey] || stacks.sans
+    const docCss = getComputedStyle(document.documentElement)
+    const extScale = Number(docCss.getPropertyValue('--ext-font-scale')) || 1
+    const extFont = docCss.getPropertyValue('--ext-font-family').trim() || baseFont
+    const extColor = docCss.getPropertyValue('--ext-color').trim() || 'var(--accent-text)'
+    const extNodeStyle = {
+      ...leafStyle,
+      color: extColor,
+      background: 'transparent',
+      fontFamily: extFont,
+      fontSize: `${Math.round(basePx * extScale * 100) / 100}px`,
+      lineHeight: '1.55',
+      // 字号放大后同步放宽最大宽度，避免长句被挤成「最后一个字单独一行」
+      maxWidth: `${Math.round(280 * Math.max(1, extScale))}px`,
+    }
     const branches = Array.isArray(data && data.branches) ? data.branches : []
     const secMap = {}
     const children = branches.map((b, i) => {
@@ -11001,7 +11027,7 @@
         return {
           id,
           topic: (p && p.ext ? '创 ' : '') + cleanTopic(String((p && p.text) || '').replace(/[\[(（【]\s*\d{1,3}:\d{2}\s*[\])）】]/g, '')),
-          style: p && p.ext ? { ...leafStyle, color: 'var(--ext-color, #b39ddb)', background: 'transparent' } : leafStyle,
+          style: p && p.ext ? extNodeStyle : leafStyle,
           branchColor,
           isExt: Boolean(p && p.ext),
         }
@@ -11230,12 +11256,21 @@
     try {
       const branches = Array.isArray(data && data.branches) ? data.branches : []
       const lines = [`# ${cleanTopic(String((data && data.title) || '知识导图'))}`]
+      // markmap 兜底路径：扩展要点的字号/字体/颜色必须在布局前通过内联 HTML 写入，否则 markmap 量完布局再改样式会换行错位
+      const docCss = getComputedStyle(document.documentElement)
+      const mmExtScale = Number(docCss.getPropertyValue('--ext-font-scale')) || 1
+      const mmExtFont = (docCss.getPropertyValue('--ext-font-family').trim() || '"Microsoft YaHei", "PingFang SC", sans-serif').replace(/"/g, "'")
+      const mmExtColor = docCss.getPropertyValue('--ext-color').trim() || 'var(--accent-text)'
+      const mmExtStyle = `color:${mmExtColor};font-family:${mmExtFont};font-size:${Math.round(14 * mmExtScale * 100) / 100}px`
+      const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
       for (const b of branches) {
         const bsec = b && b.sec !== undefined && b.sec !== null && Number.isFinite(Number(b.sec)) ? ` [${fmtSec(b.sec)}](#${b.sec})` : ''
         lines.push(`- ${cleanTopic(String((b && b.title) || ''))}${bsec}`)
         for (const p of (b && Array.isArray(b.points) ? b.points : [])) {
           const psec = p && p.sec !== undefined && p.sec !== null && Number.isFinite(Number(p.sec)) ? ` [${fmtSec(p.sec)}](#${p.sec})` : ''
-          lines.push(`  - ${p && p.ext ? '创 ' : ''}${cleanTopic(String((p && p.text) || ''))}${psec}`)
+          const ptxt = cleanTopic(String((p && p.text) || ''))
+          if (p && p.ext) lines.push(`  - <span class="ext-item" style="${mmExtStyle}">创 ${escHtml(ptxt)}</span>`)
+          else lines.push(`  - ${ptxt}${psec}`)
         }
       }
       const look = outlineBgInfo()
@@ -12175,9 +12210,15 @@
   }
 
   // 扩展内容样式修改后即时刷新已渲染导图（MindElixir DOM / markmap 兜底 / 位图重绘）
+  // 字号/字体变化会影响节点换行与尺寸，必须重新走布局渲染，只改内联样式会让连线与文字错位。
   function refreshOutlineExtStyle() {
     const tree = document.getElementById('outline-tree')
     if (!tree) return
+    if (_outlineData && Array.isArray(_outlineData.branches) && _outlineData.branches.length) {
+      _pendingKeepView = _raster ? { k: _raster.k, tx: _raster.tx, ty: _raster.ty } : null
+      void drawTreeSerial(_outlineData, { loading: false })
+      return
+    }
     const host = tree.querySelector('.me-host')
     if (host) {
       for (const node of host.querySelectorAll('.me-tpc[data-ext="1"]')) {
@@ -12207,10 +12248,6 @@
         } catch {}
       }
       return
-    }
-    if (_raster && _outlineData && Array.isArray(_outlineData.branches) && _outlineData.branches.length) {
-      _pendingKeepView = { k: _raster.k, tx: _raster.tx, ty: _raster.ty }
-      void drawTreeSerial(_outlineData, { loading: false })
     }
   }
   window.__sbRefreshOutlineExtStyle = refreshOutlineExtStyle

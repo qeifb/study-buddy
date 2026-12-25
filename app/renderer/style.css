@@ -4793,8 +4793,8 @@ body.drag-over .main::after {
 }
 
 .me-host .me-tpc {
-  font-size: var(--me-font-size, 13px) !important;
-  font-family: var(--me-font, inherit) !important;
+  font-size: var(--me-font-size, 13px);
+  font-family: var(--me-font, inherit);
   border-radius: var(--sq-md);
   line-height: 1.55;
   padding: 6px 10px;
@@ -4804,21 +4804,21 @@ body.drag-over .main::after {
 }
 
 .me-host .me-tpc * {
-  font-family: inherit !important;
+  font-family: inherit;
 }
 
 .me-host .me-tpc[data-ext="1"],
 .me-host .me-tpc[data-ext="1"] .text {
-  color: var(--ext-color, var(--accent-text)) !important;
+  color: var(--ext-color, var(--accent-text));
 }
 
 .me-host .me-tpc[data-ext="1"] {
-  font-family: var(--ext-font-family, var(--me-font, inherit)) !important;
-  font-size: calc(var(--me-font-size, 13px) * var(--ext-font-scale, 1)) !important;
+  font-family: var(--ext-font-family, var(--me-font, inherit));
+  font-size: calc(var(--me-font-size, 13px) * var(--ext-font-scale, 1));
 }
 
 .me-host .me-tpc[data-ext="1"] * {
-  font-family: inherit !important;
+  font-family: inherit;
 }
 
 .me-host .me-tpc.ts-node {
