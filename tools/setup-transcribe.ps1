@@ -435,23 +435,6 @@ if (-not $ortdmlOk -and -not $ortDmlPipOk) {
     Ok "运行时齐全（含 DirectML 显卡加速运行时）"
 }
 
-# 若之前装过 nvidia-* / faster-whisper（旧版残留），主动卸掉，避免白占 2GB+
-Step "清理旧版残留（CUDA 包 / faster-whisper，已经用不到了）"
-    # ★ 2026-10-25 修：pip uninstall 在「包本来就没装」时返回退出码 1（只是 WARNING），
-    #   而我们没重置 $LASTEXITCODE，导致后面的检查继承了这个 1，把「本来没事」判成失败。
-    #   这是正常情况（新版本来就不装 nvidia），绝不能因此让整个安装失败。
-    $prevEAP = $ErrorActionPreference
-    $ErrorActionPreference = "SilentlyContinue"
-    try {
-        & $PyExe -m pip uninstall -y -q nvidia-cublas-cu12 nvidia-cudnn-cu12 nvidia-cuda-nvrtc-cu12 faster-whisper ctranslate2 tokenizers huggingface_hub hf-xet 2>&1 | Out-Null
-        # ★ 2026-11-16 注意：这里**绝不包含 av**。旧版清理只清 whisper / CUDA 系残留，
-        #   av 是当前转写链路的必需依赖（transcribe.py / asr_sensevoice.py 都 import），
-        #   误卸会让所有转写报 No module named 'av'。
-    } catch { }
-    $ErrorActionPreference = $prevEAP
-    $global:LASTEXITCODE = 0   # 关键：显式清零，避免污染后续判断
-Warn "旧版残留清理完成（若本来就没有，属正常）"
-
 # 真正验证：用 vendor 里带 DML 的那份 ORT 导入，并报出可用 EP
 $env:STUDY_TOOLS = $ToolsDir
 $ortInfo = & $PyExe -c "import sys,os;sys.path.insert(0,os.environ.get('STUDY_TOOLS') or '');import onnxruntime as o;print(o.__version__);print(','.join(o.get_available_providers()))"

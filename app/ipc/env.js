@@ -5,6 +5,8 @@
 // 边界：不启动任何 GUI 客户端；DirectML/GPU 显卡加速开关与性能测试保持独立，不在本模块修改。
 const fs = require('node:fs')
 const path = require('node:path')
+const zlib = require('node:zlib')
+const { pipeline } = require('node:stream/promises')
 const { spawn, spawnSync } = require('node:child_process')
 const { StringDecoder } = require('node:string_decoder')
 const toolsPaths = require('./tools-paths')
@@ -265,11 +267,20 @@ function registerEnvIpc(deps = {}) {
   function doneAbort(ctl) {
     try { activeAborts.delete(ctl) } catch {}
   }
-  // 并行任务取消：杀掉所有正在跑的子进程，并中断所有进行中的网络下载
+  // 结束子进程树（Windows 下 PyInstaller/yt-dlp 等会再派生一层同名子进程，只 kill 父进程会留下孤儿占住管道导致暂停卡住）
+  function killChildTree(child) {
+    if (!child) return
+    const pid = Number(child.pid || 0)
+    if (process.platform === 'win32' && pid > 0) {
+      try { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }) } catch {}
+    }
+    try { if (typeof child.kill === 'function') child.kill() } catch {}
+  }
+  // 并行任务取消：杀掉所有正在跑的子进程树，并中断所有进行中的网络下载
   function abortEverything() {
     for (const ctl of Array.from(activeAborts)) { try { ctl.abort() } catch {} }
     activeAborts.clear()
-    for (const child of Array.from(activeChildren)) { try { child.kill() } catch {} }
+    for (const child of Array.from(activeChildren)) { killChildTree(child) }
     activeChildren.clear()
   }
 
@@ -309,10 +320,16 @@ function registerEnvIpc(deps = {}) {
     const env = Object.assign({}, process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
     const child = spawnImpl('powershell', args, { cwd: p.tools, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env })
     trackChild(child)
+    let directMlNotified = false
     const onLine = (line) => {
       const mp = /(\d{1,3})\s*%/.exec(line)
       if (mp) onPct(Math.max(0, Math.min(100, Number(mp[1]))))
       emit({ type: 'item-log', message: line })
+      // DirectML 运行时安装完成后立即同步「已安装」状态（不必等脚本最后一行收尾）
+      if (!directMlNotified && /DirectML 显卡加速运行时已安装|运行时齐全（含 DirectML 显卡加速运行时）/.test(line)) {
+        directMlNotified = true
+        emit({ type: 'item-status', itemId: 'runtime', itemName: '语音转写运行环境', installed: true, status: 'installed', detail: 'DirectML 显卡加速运行时已安装（正在收尾）', message: 'DirectML 显卡加速运行时已安装' })
+      }
     }
     const outR = makeLineReader(onLine)
     const errR = makeLineReader(onLine)
@@ -530,11 +547,79 @@ function registerEnvIpc(deps = {}) {
     })
   }
 
-  // 打包版不再内置 ffmpeg/ffprobe：首次配置环境时联网下载 FFmpeg 发行包（zip），解压提取所需 exe 到 tools 目录
-  async function installFfmpegBundle(p, emit, onPct, needNames, ytdlpExe) {
+  // 打包版不再内置 ffmpeg/ffprobe：首次配置环境时联网下载单个可执行文件。
+  // 优先走 npmmirror 国内镜像的 ffmpeg-static 6.1.1 单文件压缩包（每个约 29MB，8 连接 Range 很快，gzip 解压即 exe）；
+  // 全部失败再回退 gyan.dev / GitHub / 镜像站的 FFmpeg 大 zip 解压方案。
+  // 注意：不再用 yt-dlp 下载 ffmpeg —— 单文件只能单连接串行分块，PyInstaller 子进程在部分代理网络下还会卡死。
+  const FFMPEG_GZ_SOURCES = {
+    'ffmpeg.exe': [
+      'https://registry.npmmirror.com/-/binary/ffmpeg-static/b6.1.1/ffmpeg-win32-x64.gz',
+      'https://registry.npmmirror.com/-/binary/ffmpeg-static/b6.0/ffmpeg-win32-x64.gz',
+    ],
+    'ffprobe.exe': [
+      'https://registry.npmmirror.com/-/binary/ffmpeg-static/b6.1.1/ffprobe-win32-x64.gz',
+      'https://registry.npmmirror.com/-/binary/ffmpeg-static/b6.0/ffprobe-win32-x64.gz',
+    ],
+  }
+
+  async function installExeFromGz(p, name, url, emit, onPct) {
+    const dest = path.join(p.tools, name)
+    const tmpGz = path.join(p.tools, `.${name}.download.gz`)
+    const tmpExe = dest + '.part'
+    try {
+      try { if (exists(tmpGz)) fs.rmSync(tmpGz, { force: true }) } catch {}
+      try { if (exists(tmpExe)) fs.rmSync(tmpExe, { force: true }) } catch {}
+      const got = await downloadFile(url, tmpGz, emit, onPct, { label: name })
+      if (!got) return false
+      let magic = ''
+      try {
+        const fd = fs.openSync(tmpGz, 'r')
+        try { const b = Buffer.alloc(2); fs.readSync(fd, b, 0, 2, 0); magic = b.toString('hex') } finally { fs.closeSync(fd) }
+      } catch {}
+      if (magic !== '1f8b') { emit({ type: 'item-log', message: `${name} 压缩包校验失败，尝试下一个下载源…` }); return false }
+      emit({ type: 'item-log', message: `正在解压 ${name}…` })
+      await pipeline(fs.createReadStream(tmpGz), zlib.createGunzip(), fs.createWriteStream(tmpExe))
+      if (!fileLooksValid(tmpExe, { minBytes: 1024 * 1024, pe: true })) {
+        emit({ type: 'item-log', message: `${name} 解压校验失败，尝试下一个下载源…` })
+        return false
+      }
+      try { fs.rmSync(dest, { force: true }) } catch {}
+      fs.renameSync(tmpExe, dest)
+      emit({ type: 'item-log', message: `已安装：${name}` })
+      return true
+    } catch (e) {
+      if (!cancelFlag) emit({ type: 'item-log', message: `${name} 下载/解压失败：${String((e && e.message) || e)}` })
+      return false
+    } finally {
+      try { if (exists(tmpGz)) fs.rmSync(tmpGz, { force: true }) } catch {}
+      try { if (exists(tmpExe)) fs.rmSync(tmpExe, { force: true }) } catch {}
+    }
+  }
+
+  async function installFfmpegBundle(p, emit, onPct, needNames) {
+    const targets = needNames.slice()
+    // 阶段 1：npmmirror 单文件 gz（速度快、无需解压整包）
+    for (let i = 0; i < targets.length; i++) {
+      const name = targets[i]
+      if (exists(path.join(p.tools, name))) continue
+      const base = (i / targets.length) * 100
+      const span = 100 / targets.length
+      const urls = FFMPEG_GZ_SOURCES[name] || []
+      for (const url of urls) {
+        if (cancelFlag) return false
+        emit({ type: 'item-log', message: `下载 ${name}：${url}` })
+        const ok = await installExeFromGz(p, name, url, emit, (pct) => { try { onPct(base + span * (Number(pct) || 0) / 100) } catch {} })
+        if (ok) break
+      }
+    }
+    if (targets.every((n) => exists(path.join(p.tools, n)))) { try { onPct(100) } catch {}; return true }
+    if (cancelFlag) return false
+    // 阶段 2：回退整包 zip 解压
+    const fallbackPct = (pct) => { try { onPct(Math.min(100, Number(pct) || 0)) } catch {} }
     const urls = [
       'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
       'https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip',
+      'https://ghproxy.net/https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip',
       'https://ghfast.top/https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip',
     ]
     const tmpZip = path.join(p.tools, '.ffmpeg-download.zip')
@@ -543,23 +628,11 @@ function registerEnvIpc(deps = {}) {
       if (cancelFlag) return false
       emit({ type: 'item-log', message: `下载 FFmpeg：${url}` })
       try { if (exists(tmpZip)) fs.rmSync(tmpZip, { force: true }) } catch {}
-      let got = false
-      // yt-dlp 已就绪时优先由它接管下载；失败或校验不通过再回退内置多连接下载
-      if (ytdlpExe && exists(ytdlpExe)) {
-        got = await downloadViaYtdlp(ytdlpExe, url, tmpZip, emit, onPct, 'ffmpeg')
-        if (got && !fileLooksValid(tmpZip, { minBytes: 1024 * 1024, zip: true })) {
-          emit({ type: 'item-log', message: 'yt-dlp 下载的 FFmpeg 压缩包校验失败，改用内置多连接下载…' })
-          try { fs.rmSync(tmpZip, { force: true }) } catch {}
-          got = false
-        }
-      }
-      if (!got && !cancelFlag) {
-        got = await downloadFile(url, tmpZip, emit, onPct, { label: 'ffmpeg' })
-        if (got && !fileLooksValid(tmpZip, { minBytes: 1024 * 1024, zip: true })) {
-          emit({ type: 'item-log', message: 'FFmpeg 压缩包校验失败，尝试下一个下载源…' })
-          try { fs.rmSync(tmpZip, { force: true }) } catch {}
-          got = false
-        }
+      let got = await downloadFile(url, tmpZip, emit, fallbackPct, { label: 'ffmpeg' })
+      if (got && !fileLooksValid(tmpZip, { minBytes: 1024 * 1024, zip: true })) {
+        emit({ type: 'item-log', message: 'FFmpeg 压缩包校验失败，尝试下一个下载源…' })
+        try { fs.rmSync(tmpZip, { force: true }) } catch {}
+        got = false
       }
       if (!got) continue
       try { if (exists(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
@@ -639,7 +712,7 @@ function registerEnvIpc(deps = {}) {
     if (!need.ytdlp && !need.ffmpeg.length) return { ok: true, error: '' }
     if (cancelFlag) return { ok: false, error: '已取消' }
 
-    // 先装 yt-dlp（下载引擎本体），装好后再由 yt-dlp 多线程接管 ffmpeg 大包下载，按权重合成同一进度条
+    // 先装 yt-dlp（下载引擎本体），再下载 ffmpeg（应用内置 net.fetch 8 连接分片），按权重合成同一进度条
     const wYt = need.ytdlp ? (need.ffmpeg.length ? 20 : 100) : 0
     const wFf = need.ffmpeg.length ? 100 - wYt : 0
     const prog = { yt: 0, ff: 0 }
@@ -670,7 +743,7 @@ function registerEnvIpc(deps = {}) {
       setProg('yt', 1)
     }
     if (need.ffmpeg.length) {
-      const ok = await installFfmpegBundle(p, emit, (pct) => setProg('ff', pct / 100), need.ffmpeg, exists(ytdlpDest) ? ytdlpDest : '')
+      const ok = await installFfmpegBundle(p, emit, (pct) => setProg('ff', pct / 100), need.ffmpeg)
       if (!ok) return { ok: false, error: cancelFlag ? '已取消' : '下载 ffmpeg/ffprobe 失败（网络不可达或解压失败），请检查网络后重试' }
       setProg('ff', 1)
       const still = need.ffmpeg.filter((n) => !exists(path.join(p.tools, n)))
@@ -741,7 +814,13 @@ function registerEnvIpc(deps = {}) {
   async function downloadSingleStream(url, dest, emit, onPct, label) {
     const ctl = newAbort()
     const tmp = dest + '.part'
+    let idleTimer = null
+    const armIdle = (ms) => {
+      if (idleTimer) clearTimeout(idleTimer)
+      idleTimer = setTimeout(() => { try { ctl.abort() } catch {} }, ms)
+    }
     try {
+      armIdle(45000)
       const res = await doFetch(url, { redirect: 'follow', signal: ctl.signal })
       if (!res.ok || !res.body) { cancelBody(res.body); emit({ type: 'item-log', message: `下载失败 HTTP ${res.status}（${label}）` }); return false }
       const total = Number(res.headers.get('content-length')) || 0
@@ -751,6 +830,7 @@ function registerEnvIpc(deps = {}) {
       let lastAt = 0
       try {
         for await (const chunk of bodyChunks(res.body)) {
+          armIdle(45000)
           if (cancelFlag) throw new Error('已取消')
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
           await fh.write(buf)
@@ -762,6 +842,7 @@ function registerEnvIpc(deps = {}) {
           }
         }
       } finally {
+        if (idleTimer) clearTimeout(idleTimer)
         try { await fh.close() } catch {}
       }
       if (total > 0 && got !== total) {
@@ -773,14 +854,15 @@ function registerEnvIpc(deps = {}) {
       onPct(100)
       return true
     } catch (e) {
+      if (idleTimer) clearTimeout(idleTimer)
       if (!cancelFlag) emit({ type: 'item-log', message: `下载异常：${String((e && e.message) || e)}` })
       // 暂停/取消或异常中断时清掉未完成的临时文件
       try { fs.rmSync(tmp, { force: true }) } catch {}
       return false
-    } finally { doneAbort(ctl) }
+    } finally { if (idleTimer) clearTimeout(idleTimer); doneAbort(ctl) }
   }
 
-  // 多连接分片下载：文件按 ~2MB 分片，6 个并发 Range 连接各写各自偏移；任一分片失败重试 3 次
+  // 多连接分片下载：文件按 ~2MB 分片，8 个并发 Range 连接各写各自偏移；任一分片失败/空闲超时重试 4 次
   async function downloadRangeParallel(url, tmp, total, emit, onPct, label) {
     const workers = 8
     const chunkSize = Math.max(1024 * 1024, Math.min(8 * 1024 * 1024, Math.ceil(total / (workers * 2))))
@@ -819,14 +901,21 @@ function registerEnvIpc(deps = {}) {
           if (i >= jobs.length) break
           const job = jobs[i]
           let ok = false
-          for (let attempt = 1; attempt <= 3 && !ok && !failed && !cancelFlag; attempt++) {
+          for (let attempt = 1; attempt <= 4 && !ok && !failed && !cancelFlag; attempt++) {
             const ctl = newAbort()
+            let idleTimer = null
+            const armIdle = () => {
+              if (idleTimer) clearTimeout(idleTimer)
+              idleTimer = setTimeout(() => { try { ctl.abort() } catch {} }, 30000)
+            }
             let attemptGot = 0
             try {
+              armIdle()
               const res = await doFetch(url, { redirect: 'follow', headers: { Range: `bytes=${job.start}-${job.end}` }, signal: ctl.signal })
               if (res.status !== 206) { cancelBody(res.body); throw new Error('HTTP ' + res.status) }
               let pos = job.start
               for await (const chunk of bodyChunks(res.body)) {
+                armIdle()
                 if (failed || cancelFlag) throw new Error('已取消')
                 const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
                 if (!buf.length) continue
@@ -841,13 +930,13 @@ function registerEnvIpc(deps = {}) {
               // 失败分片重试前扣回本次已计入的进度，避免重试把进度虚增到 100%
               if (attemptGot) bump(-attemptGot)
               if (cancelFlag) break
-              if (attempt >= 3) {
+              if (attempt >= 4) {
                 failed = true
                 emit({ type: 'item-log', message: `分片下载失败：${label} 第 ${i + 1}/${jobs.length} 片（${String((e && e.message) || e)}）` })
               } else {
-                await sleep(400 * attempt)
+                await sleep(500 * attempt)
               }
-            } finally { doneAbort(ctl) }
+            } finally { if (idleTimer) clearTimeout(idleTimer); doneAbort(ctl) }
           }
           if (!ok) { failed = true; break }
         }
@@ -1185,7 +1274,7 @@ function registerEnvIpc(deps = {}) {
     return { ok: true }
   })
 
-  return { getStatus: () => getStatus(), _internal: { downloadFile, downloadViaYtdlp, proxyFor, fileLooksValid } }
+  return { getStatus: () => getStatus(), _internal: { downloadFile, downloadViaYtdlp, proxyFor, fileLooksValid, installFfmpegBundle } }
 }
 
 module.exports = { registerEnvIpc, ITEM_META }

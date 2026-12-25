@@ -13877,8 +13877,27 @@
     if (rowState === 'paused') return { cls: 'optional', text: '已暂停' }
     if (rowState === 'failed') return { cls: 'bad', text: '失败' }
     if (rowState === 'skipped') return { cls: 'ok', text: '已安装（跳过）' }
+    if (rowState === 'done') return { cls: 'ok', text: '已安装' }
     if (item.installed) return { cls: 'ok', text: '已安装' }
     return { cls: item.required ? 'bad' : 'optional', text: item.required ? '未安装' : '可选' }
+  }
+
+  // 同步更新缓存状态中的 installed 标记：安装过程中单项完成（如 DirectML / 模型）后，徽标、按钮和总览立即一致
+  function envSetCachedInstalled(id, installed, detail) {
+    const st = _envUi.status
+    if (!st || !Array.isArray(st.items)) return
+    const it = st.items.find((x) => x.id === id)
+    if (it) {
+      it.installed = Boolean(installed)
+      it.status = installed ? 'installed' : (it.required ? 'missing' : 'optional-missing')
+      if (detail) it.detail = detail
+    }
+    const req = st.items.filter((x) => x.required)
+    if (st.summary) {
+      st.summary.installed = st.items.filter((x) => x.installed).length
+      st.summary.requiredInstalled = req.filter((x) => x.installed).length
+      st.summary.ready = req.every((x) => x.installed)
+    }
   }
 
   // 并行安装时的总览行：列出所有仍在安装的项与各自进度（≥2 项并行时使用）
@@ -13965,12 +13984,13 @@
       host.innerHTML = st.items.map((item, i) => {
         const r = _envUi.rows[item.id] || {}
         const state = String(r.state || '')
+        const installedNow = Boolean(item.installed || state === 'done' || state === 'skipped')
         const badge = envBadgeOf(item, state)
         const pct = Number.isFinite(Number(r.pct)) ? Math.max(0, Math.min(100, Number(r.pct))) : 0
         const showBar = state === 'installing'
         const err = r.error || ''
         const busy = _envUi.running || state === 'installing'
-        const btnText = state === 'installing' ? '安装中…' : (state === 'failed' ? '重试' : (state === 'paused' ? '继续' : (item.installed ? '重新安装' : '安装')))
+        const btnText = state === 'installing' ? '安装中…' : (state === 'failed' ? '重试' : (state === 'paused' ? '继续' : (installedNow ? '重新安装' : '安装')))
         const btn = item.installable
           ? `<button class="btn sm env-item-btn" type="button" data-id="${envEsc(item.id)}" ${busy ? 'disabled' : ''}>${btnText}</button>`
           : ''
@@ -13978,7 +13998,7 @@
         const optActions = !item.required ? envOptionalActions(item) : ''
         const tagText = item.required ? '一键必装' : '可选'
         const desc = item.desc
-        return `<div class="env-item${state ? ' is-' + state : ''}${item.installed ? ' is-installed' : ''}" role="listitem" data-id="${envEsc(item.id)}" data-state="${envEsc(state || (item.installed ? 'installed' : 'missing'))}">
+        return `<div class="env-item${state ? ' is-' + state : ''}${installedNow ? ' is-installed' : ''}" role="listitem" data-id="${envEsc(item.id)}" data-state="${envEsc(state || (installedNow ? 'installed' : 'missing'))}">
           <div class="env-item-head">
             <span class="env-item-index">${i + 1}</span>
             <span class="env-item-name">${envEsc(item.name)}</span>
@@ -14112,6 +14132,7 @@
     if (type === 'item-skip') {
       const id = String(ev.itemId || '')
       _envUi.rows[id] = { state: 'skipped', pct: 100, msg: '已安装，跳过（不重复下载）' }
+      envSetCachedInstalled(id, true, '已安装')
       envAppendLog(ev.message || `已安装，跳过：${ev.itemName || ''}`)
       renderEnvItems()
       return
@@ -14119,6 +14140,8 @@
     if (type === 'item-done') {
       const id = String(ev.itemId || '')
       _envUi.rows[id] = { state: 'done', pct: 100, msg: '安装完成' }
+      envSetCachedInstalled(id, true, '安装完成')
+      if (id === 'runtime') setTimeout(() => { try { void checkGpuStatus(true) } catch {} }, 600)
       _envUi.failed = _envUi.failed.filter((f) => f.id !== id)
       envAppendLog(ev.message || `完成：${ev.itemName || ''}`)
       renderEnvItems()
@@ -14135,6 +14158,7 @@
         return
       }
       _envUi.rows[id] = { state: 'failed', pct: Number(ev.pct) || 0, error: err, msg: '' }
+      envSetCachedInstalled(id, false)
       if (!_envUi.failed.some((f) => f.id === id)) _envUi.failed.push({ id, name: ev.itemName || id, error: err })
       envAppendLog(ev.message || `失败：${ev.itemName || ''}（${err}）`)
       renderEnvItems()
@@ -14142,7 +14166,10 @@
     }
     if (type === 'item-status') {
       const id = String(ev.itemId || '')
-      _envUi.rows[id] = { state: ev.installed ? 'done' : 'optional', pct: ev.installed ? 100 : 0, msg: ev.detail || ev.message || '' }
+      const installed = Boolean(ev.installed)
+      _envUi.rows[id] = { state: installed ? 'done' : 'optional', pct: installed ? 100 : 0, msg: ev.detail || ev.message || '' }
+      envSetCachedInstalled(id, installed, ev.detail || ev.message || '')
+      if (id === 'runtime' && installed) setTimeout(() => { try { void checkGpuStatus(true) } catch {} }, 600)
       renderEnvItems()
       return
     }
@@ -14303,7 +14330,8 @@
     } catch (err) {
       thrown = err
     }
-    const wasPausing = _envUi.pausing
+    // all-done / all-failed 事件处理器会先把 pausing 清成 false 并置 paused=true，这里两处都要判断，避免暂停结果被「失败 N 项」覆盖
+    const wasPausing = _envUi.pausing || _envUi.paused
     _envUi.running = false
     _envUi.pausing = false
     _envUi.activeId = ''
@@ -14374,7 +14402,7 @@
     } catch (err) {
       r = { ok: false, error: String((err && err.message) || err) }
     }
-    const wasPausing = _envUi.pausing
+    const wasPausing = _envUi.pausing || _envUi.paused
     _envUi.running = false
     _envUi.pausing = false
     _envUi.activeId = ''
