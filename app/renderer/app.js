@@ -10813,10 +10813,12 @@
   let _domPan = { tx: 0, ty: 0 }
   let _pendingKeepView = null
 
-  // 原版导图视口常量：2x 位图 + 受约束视口（逻辑 1:1 对应 k=0.5，最小 0.15）
+  // 原版导图视口常量：2x 位图 + 受约束视口（逻辑 1:1 对应 k=0.5）
   const RASTER_MAX_SCALE = 2
   const RASTER_UNIT = 1 / RASTER_MAX_SCALE
-  const RASTER_MIN_K = RASTER_UNIT * 0.3
+  // 第113轮：用户要求缩放范围改为最小 10% / 最大 100%（按界面显示的 k 百分比）
+  const RASTER_MIN_K = 0.1
+  const RASTER_MAX_K = 1
 
   const OUTLINE_LOOKS = {
     none: '#1b1c1f',
@@ -10888,8 +10890,8 @@
     const ext = `${extColorKey(s.extColor)}:${extFontKey(s.extFont)}:${extSizeKey(s.extFontSize)}`
     const src = outlineSourceTag(file || _outlineFile)
     return [
-      // s24：扩展要点字号/字体在布局阶段生效（修复连线穿过文字与换行错位），旧位图缓存自动重绘
-      'v' + ver, 's24', mode, theme, String(s.model || '').trim().slice(0, 24), ext,
+      // s25：节点最大宽度随字号同步放宽（修复 40px 时只长高不横向展开），旧位图缓存自动重绘
+      'v' + ver, 's25', mode, theme, String(s.model || '').trim().slice(0, 24), ext,
       look, font, size + 'px', src, base,
     ].join('__').replace(/[\\/:*?"<>|]/g, '_').slice(0, 170)
   }
@@ -11148,7 +11150,7 @@
     if (!r) return RASTER_MIN_K
     const L = rasterLayout()
     if (!L || !L.measurable || !r.nw || !r.nh) return RASTER_MIN_K
-    return Math.max(RASTER_MIN_K, Math.min(RASTER_UNIT, L.cw / r.nw, L.ch / r.nh))
+    return Math.max(RASTER_MIN_K, Math.min(RASTER_MAX_K, L.cw / r.nw, L.ch / r.nh))
   }
 
   function rasterZoom(k2, cx, cy) {
@@ -11156,7 +11158,7 @@
     if (!r) return
     const L = rasterLayout()
     if (!L || !L.measurable) return
-    const k = Math.min(RASTER_UNIT, Math.max(RASTER_MIN_K, Number(k2) || r.k))
+    const k = Math.min(RASTER_MAX_K, Math.max(RASTER_MIN_K, Number(k2) || r.k))
     if (Math.abs(k - r.k) < 1e-4) return
     const rect = r.map.getBoundingClientRect()
     const ox = rect.left + (r.map.clientLeft || 0)
@@ -11179,7 +11181,21 @@
     rasterZoom(r.fitK)
   }
 
-  function mountRaster(dataUrl, w, h, keepView) {
+  // 第113轮：首次展示（无 keepView）时把中心主题节点放到画布正中，而不是位图左上角
+  function rasterCenterOnRoot(r) {
+    const L = rasterLayout()
+    if (!r || !L || !L.measurable) return
+    const c = r.rootCenter && Number.isFinite(Number(r.rootCenter.rx)) && Number.isFinite(Number(r.rootCenter.ry))
+      ? r.rootCenter
+      : { rx: 0.5, ry: 0.5 }
+    const rx = Math.max(0, Math.min(1, Number(c.rx)))
+    const ry = Math.max(0, Math.min(1, Number(c.ry)))
+    r.tx = L.cw / 2 - rx * L.ww
+    r.ty = L.ch / 2 - ry * L.hh
+    clampRaster()
+  }
+
+  function mountRaster(dataUrl, w, h, keepView, rootCenter) {
     const tree = document.getElementById('outline-tree')
     if (!tree) return false
     clearOutlineTreeKeepLoading(tree)
@@ -11202,6 +11218,9 @@
       nh: Number(h) || 0,
       needsFit: false,
       keepView: keepView && typeof keepView === 'object' ? keepView : null,
+      rootCenter: rootCenter && Number.isFinite(Number(rootCenter.rx)) && Number.isFinite(Number(rootCenter.ry))
+        ? { rx: Number(rootCenter.rx), ry: Number(rootCenter.ry) }
+        : { rx: 0.5, ry: 0.5 },
     }
     _meState = null
     _domPan = { tx: 0, ty: 0 }
@@ -11217,14 +11236,13 @@
       if (cur.keepView) {
         const kv = cur.keepView
         cur.keepView = null
-        cur.k = Math.min(RASTER_UNIT, Math.max(RASTER_MIN_K, Number(kv.k) || RASTER_UNIT))
+        cur.k = Math.min(RASTER_MAX_K, Math.max(RASTER_MIN_K, Number(kv.k) || RASTER_UNIT))
         cur.tx = Number(kv.tx) || 0
         cur.ty = Number(kv.ty) || 0
         cur.needsFit = false
       } else if (cur.needsFit) {
         cur.k = RASTER_UNIT
-        cur.tx = L.ww <= L.cw ? (L.cw - L.ww) / 2 : 0
-        cur.ty = L.hh <= L.ch ? (L.ch - L.hh) / 2 : 0
+        rasterCenterOnRoot(cur)
         cur.needsFit = false
       }
       clampRaster()
@@ -11247,14 +11265,13 @@
       if (r.keepView) {
         const kv = r.keepView
         r.keepView = null
-        r.k = Math.min(RASTER_UNIT, Math.max(RASTER_MIN_K, Number(kv.k) || RASTER_UNIT))
+        r.k = Math.min(RASTER_MAX_K, Math.max(RASTER_MIN_K, Number(kv.k) || RASTER_UNIT))
         r.tx = Number(kv.tx) || 0
         r.ty = Number(kv.ty) || 0
       } else {
-        // 初始一律逻辑 1:1（k=0.5）；图小于容器时居中，大于容器时从左上角开始可拖
+        // 初始逻辑 1:1（k=0.5），并把中心主题节点放到视口正中（此前大图会停在位图左上角，看不到中心主题）
         r.k = RASTER_UNIT
-        r.tx = L.ww <= L.cw ? (L.cw - L.ww) / 2 : 0
-        r.ty = L.hh <= L.ch ? (L.ch - L.hh) / 2 : 0
+        rasterCenterOnRoot(r)
       }
       r.needsFit = false
       clampRaster()
@@ -11278,7 +11295,7 @@
       rasterZoom(Number(k) || _raster.k)
       return
     }
-    const next = Math.max(0.25, Math.min(1.5, Number(k) || 1))
+    const next = Math.max(RASTER_MIN_K, Math.min(RASTER_MAX_K, Number(k) || 1))
     const tree = document.getElementById('outline-tree')
     const mmSvg = tree && tree.querySelector('.mm-svg')
     if (mmSvg) {
@@ -11310,7 +11327,7 @@
     const cw = host.scrollWidth || host.getBoundingClientRect().width || 0
     const ch = host.scrollHeight || host.getBoundingClientRect().height || 0
     if (!cw || !ch || !wr.width || !wr.height) return 1
-    return Math.max(0.25, Math.min(1, wr.width / cw, wr.height / ch))
+    return Math.max(RASTER_MIN_K, Math.min(RASTER_MAX_K, wr.width / cw, wr.height / ch))
   }
 
   function clampDomPan(tx, ty) {
@@ -11359,6 +11376,20 @@
     const C = window.MeConst || {}
     const look = outlineBgInfo()
     const light = look.light
+    const sizeEl = document.getElementById('outline-fontsize')
+    const basePx = Math.max(10, Math.min(40, Number(sizeEl && sizeEl.value) || 13))
+    const fontEl = document.getElementById('outline-font')
+    const fontKey = (fontEl && fontEl.value) || 'sans'
+    const stacks = {
+      sans: '"Microsoft YaHei", "PingFang SC", sans-serif',
+      serif: 'SimSun, "Songti SC", serif',
+      kai: 'KaiTi, "Kaiti SC", STKaiti, serif',
+    }
+    const baseFont = stacks[fontKey] || stacks.sans
+    // 第113轮：节点最大宽度随字号同步放宽（默认 13px 对应 280px）。40px 时仍锁 280px 会让文字只能逐字竖排、导图只长高不横向展开。
+    const fontScale = Math.max(0.6, basePx / 13)
+    const baseMaxWidth = Math.max(200, Math.round(280 * fontScale))
+    const rootFontPx = Math.max(15, Math.round(basePx * 1.15))
     // 第104轮补充（用户要求）：只去掉末级（叶子）文本框的填充与边框；根节点（总主题）和一级分支保留原来的填充/边框。
     // 总主题（根节点）文本保持不换行，单行完整显示。
     const rootStyle = {
@@ -11367,7 +11398,7 @@
       border: 'none',
       borderRadius: '10px',
       padding: '8px 14px',
-      fontSize: '15px',
+      fontSize: `${rootFontPx}px`,
       fontWeight: '500',
       maxWidth: 'none',
       whiteSpace: 'nowrap',
@@ -11388,6 +11419,13 @@
         border: `1px solid ${branchColor}`,
         borderRadius: '8px',
         padding: '6px 10px',
+        fontFamily: baseFont,
+        fontSize: `${basePx}px`,
+        lineHeight: '1.55',
+        maxWidth: `${baseMaxWidth}px`,
+        whiteSpace: 'normal',
+        wordBreak: 'break-word',
+        overflowWrap: 'anywhere',
       }
     }
     // 末级节点：文本框透明背景 + 透明边框（只显示文字，壁纸背景直接透出）
@@ -11397,19 +11435,16 @@
       border: '1px solid transparent',
       borderRadius: '6px',
       padding: '4px 8px',
+      fontFamily: baseFont,
+      fontSize: `${basePx}px`,
+      lineHeight: '1.55',
+      maxWidth: `${baseMaxWidth}px`,
+      whiteSpace: 'normal',
+      wordBreak: 'break-word',
+      overflowWrap: 'anywhere',
     }
     // 扩展要点字号/字体必须在建树阶段就写入节点内联样式，让 MindElixir 首次布局按真实尺寸测量；
     // 否则布局完成后再套用更大字号/不同字体会换行错位，连线穿过文字。
-    const sizeEl = document.getElementById('outline-fontsize')
-    const basePx = Math.max(10, Math.min(40, Number(sizeEl && sizeEl.value) || 13))
-    const fontEl = document.getElementById('outline-font')
-    const fontKey = (fontEl && fontEl.value) || 'sans'
-    const stacks = {
-      sans: '"Microsoft YaHei", "PingFang SC", sans-serif',
-      serif: 'SimSun, "Songti SC", serif',
-      kai: 'KaiTi, "Kaiti SC", STKaiti, serif',
-    }
-    const baseFont = stacks[fontKey] || stacks.sans
     const docCss = getComputedStyle(document.documentElement)
     const extScale = Number(docCss.getPropertyValue('--ext-font-scale')) || 1
     const extFont = docCss.getPropertyValue('--ext-font-family').trim() || baseFont
@@ -11422,7 +11457,7 @@
       fontSize: `${Math.round(basePx * extScale * 100) / 100}px`,
       lineHeight: '1.55',
       // 字号放大后同步放宽最大宽度，避免长句被挤成「最后一个字单独一行」
-      maxWidth: `${Math.round(280 * Math.max(1, extScale))}px`,
+      maxWidth: `${Math.round(baseMaxWidth * Math.max(1, extScale))}px`,
     }
     const branches = Array.isArray(data && data.branches) ? data.branches : []
     const secMap = {}
@@ -11542,12 +11577,27 @@
         } catch {}
       }
       const nodeCount = host.querySelectorAll('.me-tpc').length
+      // 记录中心主题节点（根节点）在整个导图位图中的归一化位置，供首次展示居中到该点
+      let rootCenter = { rx: 0.5, ry: 0.5 }
+      try {
+        const rootTpc = host.querySelector('.me-root .me-tpc') || host.querySelector('.me-root')
+        const nodesEl = (mind && mind.nodes) || host.querySelector('.me-nodes')
+        if (rootTpc && nodesEl) {
+          const nr = nodesEl.getBoundingClientRect()
+          const rr = rootTpc.getBoundingClientRect()
+          if (nr.width > 0 && nr.height > 0 && rr.width > 0 && rr.height > 0) {
+            const rx = (rr.left + rr.width / 2 - nr.left) / nr.width
+            const ry = (rr.top + rr.height / 2 - nr.top) / nr.height
+            if (Number.isFinite(rx) && Number.isFinite(ry)) rootCenter = { rx: Math.max(0, Math.min(1, rx)), ry: Math.max(0, Math.min(1, ry)) }
+          }
+        }
+      } catch {}
       // 主路径：2x 位图 + 受约束视口（与原版 RASTER_UNIT/RASTER_MIN_K 一致），不再用活 DOM style.zoom 展示
       let dataUrl = ''
       try { dataUrl = await exportMindElixirPng(mind, look.bg, 12000) } catch {}
       if (dataUrl) {
         const keep = keepView && typeof keepView === 'object' ? keepView : null
-        const mounted = mountRaster(dataUrl, 0, 0, keep)
+        const mounted = mountRaster(dataUrl, 0, 0, keep, rootCenter)
         if (mounted) {
           window.__meLast = { ok: true, nodes: nodeCount, marked, mode: 'raster', zoom: RASTER_UNIT }
           if (api && api.outline && typeof api.outline.saveCacheImg === 'function') {
@@ -11953,34 +12003,39 @@
     const meta = [r.title || '', r.duration ? '时长 ' + r.duration : '', r.creative ? '创造模式' : ''].filter(Boolean).join(' · ')
     if (meta) head.appendChild(el('div', 'rv-meta', meta))
     pane.appendChild(head)
+    const rvIndex = (idx) => el('span', 'rv-idx', `${(Number(idx) || 0) + 1}.`)
     const sec = (title, items, render) => {
       if (!Array.isArray(items) || !items.length) return
       const card = el('div', 'rv-card')
       card.appendChild(el('div', 'rv-sec-title', title))
       const list = el('div', 'rv-list')
-      for (const it of items) list.appendChild(render(it))
+      items.forEach((it, idx) => list.appendChild(render(it, idx)))
       card.appendChild(list)
       pane.appendChild(card)
     }
-    sec('知识框架', r.outline, (it) => {
+    sec('知识框架', r.outline, (it, idx) => {
       const row = el('div', 'rv-item')
-      row.appendChild(el('span', 'rv-text', String((it && (it.text || it.label)) || '')))
+      row.appendChild(rvIndex(idx))
+      row.appendChild(el('span', 'rv-text rv-primary', String((it && (it.text || it.label)) || '')))
       return row
     })
-    sec('核心概念', r.concepts, (it) => {
+    sec('核心概念', r.concepts, (it, idx) => {
       const row = el('div', 'rv-item')
+      row.appendChild(rvIndex(idx))
       row.appendChild(el('strong', 'rv-term', String((it && it.name) || '')))
       row.appendChild(el('span', 'rv-text', '　' + String((it && it.what) || '')))
       return row
     })
-    sec('老师强调', r.emphasis, (it) => {
+    sec('老师强调', r.emphasis, (it, idx) => {
       const row = el('div', 'rv-item')
-      row.appendChild(el('span', 'rv-text', String((it && it.text) || '')))
+      row.appendChild(rvIndex(idx))
+      row.appendChild(el('span', 'rv-text rv-primary', String((it && it.text) || '')))
       return row
     })
-    sec('易错点', r.pitfalls, (it) => {
+    sec('易错点', r.pitfalls, (it, idx) => {
       const row = el('div', 'rv-item')
-      row.appendChild(el('span', 'rv-text', String((it && it.text) || '')))
+      row.appendChild(rvIndex(idx))
+      row.appendChild(el('span', 'rv-text rv-primary', String((it && it.text) || '')))
       return row
     })
   }
@@ -11995,6 +12050,7 @@
     head.appendChild(el('div', 'rv-headline', String(r.levelWhy || r.title || '学习建议')))
     if (r.nextStep) head.appendChild(el('div', 'rv-meta', '下一步：' + String(r.nextStep)))
     pane.appendChild(head)
+    const rvIndex = (idx) => el('span', 'rv-idx', `${(Number(idx) || 0) + 1}.`)
     const sec = (title, items, render) => {
       if (!Array.isArray(items) || !items.length) return
       const card = el('div', 'rv-card')
@@ -12004,17 +12060,19 @@
       card.appendChild(list)
       pane.appendChild(card)
     }
-    sec('易错点 / 易混淆', r.weakSpots, (it) => {
+    sec('易错点 / 易混淆', r.weakSpots, (it, idx) => {
       const row = el('div', 'rv-item col')
       const top = el('div', 'rv-item')
+      top.appendChild(rvIndex(idx))
       top.appendChild(el('strong', 'rv-term', String((it && it.point) || '')))
       row.appendChild(top)
       if (it && it.fix) row.appendChild(el('div', 'rv-fix', '怎么区分：' + String(it.fix)))
       return row
     })
-    sec('复习路线', r.reviewPath, (it) => {
+    sec('复习路线', r.reviewPath, (it, idx) => {
       const row = el('div', 'rv-item col')
       const top = el('div', 'rv-item')
+      top.appendChild(rvIndex(idx))
       top.appendChild(el('strong', 'rv-term', String((it && it.label) || '')))
       row.appendChild(top)
       if (it && it.why) row.appendChild(el('div', 'rv-fix', String(it.why)))
@@ -12577,7 +12635,7 @@
         if (!t || !t.closest) return
         if (_raster && t.closest('.omap-raster')) {
           const fitK = rasterComputeFitK()
-          if (Math.abs((_raster.k || RASTER_UNIT) - fitK) < 0.01) rasterZoom(RASTER_UNIT, event.clientX, event.clientY)
+          if (Math.abs((_raster.k || RASTER_UNIT) - fitK) < 0.01) rasterZoom(RASTER_MAX_K, event.clientX, event.clientY)
           else rasterZoom(fitK, event.clientX, event.clientY)
           return
         }

@@ -25,12 +25,12 @@
   --hover: rgba(255, 255, 255, .045);
   --hover-strong: rgba(255, 255, 255, .075);
 
-  /* 文字（标题最亮 > 正文 > 辅助 > 元数据） */
-  --text: #dfe3e8;
-  --text-dim: #a7adb6;
-  --text-faint: #878e98;
-  --text-muted: #9aa0a8;
-  --text-strong: #f2f4f7;
+  /* 文字（标题最亮 > 正文/重点 > 辅助/备注 > 元数据/提示）：全应用统一拉开主题与提示的对比度 */
+  --text: #e8ecf1;
+  --text-dim: #959ca6;
+  --text-faint: #7a818c;
+  --text-muted: #8a919b;
+  --text-strong: #f5f7fa;
   --text-code: #c9d1d9;
 
   /* 品牌 / 强调 */
@@ -131,11 +131,11 @@
   --line-strong: rgba(0, 0, 0, .24);
   --hover: rgba(0, 0, 0, .06);
   --hover-strong: rgba(0, 0, 0, .10);
-  --text: #15181c;
-  --text-dim: #414850;
-  --text-faint: #5f6670;
-  --text-strong: #0b0d10;
-  --text-muted: #4b525b;
+  --text: #0f1216;
+  --text-dim: #4d5662;
+  --text-faint: #707883;
+  --text-strong: #05070a;
+  --text-muted: #5e6772;
   --text-code: #242a31;
   --accent: #3b5bf5;
   --accent-hover: #2f4de0;
@@ -4945,7 +4945,7 @@ body.drag-over .main::after {
 
 .rv-headline {
   font-size: 15px;
-  color: var(--text);
+  color: var(--text-strong);
   line-height: 1.55;
 }
 
@@ -4989,6 +4989,16 @@ body.drag-over .main::after {
   font-variant-numeric: tabular-nums;
 }
 
+/* 去掉时间戳后，用 1. 2. 3. 序号标点代替原来的时间戳位置 */
+.rv-idx {
+  flex: none;
+  min-width: 1.6em;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
 .rv-sec.ts-btn {
   appearance: none;
   -webkit-appearance: none;
@@ -5015,17 +5025,22 @@ body.drag-over .main::after {
 .rv-term {
   flex: none;
   font-weight: var(--fw-strong);
-  color: var(--text);
+  color: var(--text-strong);
 }
 
+/* 主题/重点正文：用最强文字色；备注/提示说明（怎么区分、概念解释等）压浅，拉开层级对比 */
 .rv-text,
 .rv-fix,
 .rv-answer {
-  color: var(--text-dim);
+  color: var(--text-faint);
+}
+
+.rv-text.rv-primary {
+  color: var(--text-strong);
 }
 
 .rv-q {
-  color: var(--text);
+  color: var(--text-strong);
 }
 
 .rv-level {
@@ -5126,7 +5141,7 @@ body.drag-over .main::after {
   align-items: baseline;
   gap: 8px;
   font-size: 15px;
-  color: var(--text);
+  color: var(--text-strong);
   line-height: 1.75;
 }
 
