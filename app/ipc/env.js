@@ -60,6 +60,76 @@ function registerEnvIpc(deps = {}) {
   const exists = (p) => { try { return fs.existsSync(p) } catch { return false } }
   const isDir = (p) => { try { return fs.statSync(p).isDirectory() } catch { return false } }
 
+  // 下载统一走 Electron net.fetch（自动沿用 Windows 系统代理/代理软件）；纯 Node 测试环境回退全局 fetch。
+  let _netFetch
+  function electronNetFetch() {
+    if (_netFetch !== undefined) return _netFetch
+    _netFetch = null
+    try {
+      const electron = require('electron')
+      if (electron && electron.net && typeof electron.net.fetch === 'function') _netFetch = electron.net.fetch.bind(electron.net)
+    } catch {}
+    return _netFetch
+  }
+  function doFetch(url, init) {
+    const nf = electronNetFetch()
+    if (nf) return nf(url, init)
+    return globalThis.fetch(url, init)
+  }
+  // 兼容 Node/Electron 两种响应体：Web ReadableStream（getReader）或异步迭代器
+  async function* bodyChunks(body) {
+    if (!body) return
+    if (typeof body.getReader === 'function') {
+      const reader = body.getReader()
+      try {
+        while (true) {
+          const r = await reader.read()
+          if (!r || r.done) break
+          if (r.value) yield Buffer.isBuffer(r.value) ? r.value : Buffer.from(r.value)
+        }
+      } finally { try { reader.releaseLock() } catch {} }
+    } else {
+      for await (const chunk of body) yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    }
+  }
+  function cancelBody(body) {
+    try { if (body && typeof body.cancel === 'function') Promise.resolve(body.cancel()).catch(() => {}) } catch {}
+  }
+  // 读取系统代理（供 yt-dlp 子进程使用；net.fetch 会自动处理，但外部 exe 需要显式 --proxy）
+  async function proxyFor(url) {
+    try {
+      const electron = require('electron')
+      const sess = electron && electron.session && electron.session.defaultSession
+      if (!sess || typeof sess.resolveProxy !== 'function') return ''
+      const rule = String((await sess.resolveProxy(url)) || '')
+      for (const part of rule.split(';')) {
+        const m = /^\s*(PROXY|HTTPS|SOCKS5?|SOCKS4)\s+([^\s;]+)/i.exec(part)
+        if (!m) continue
+        const kind = m[1].toUpperCase()
+        if (kind === 'PROXY' || kind === 'HTTPS') return 'http://' + m[2]
+        if (kind === 'SOCKS5') return 'socks5://' + m[2]
+        return 'socks4://' + m[2]
+      }
+    } catch {}
+    return ''
+  }
+  function fileLooksValid(file, opts = {}) {
+    try {
+      const st = fs.statSync(file)
+      if (!st.isFile() || st.size < Number(opts.minBytes || 1)) return false
+      if (opts.pe || opts.zip) {
+        const fd = fs.openSync(file, 'r')
+        try {
+          const b = Buffer.alloc(4)
+          fs.readSync(fd, b, 0, 4, 0)
+          if (opts.pe && !(b[0] === 0x4d && b[1] === 0x5a)) return false
+          if (opts.zip && !(b[0] === 0x50 && b[1] === 0x4b)) return false
+        } finally { fs.closeSync(fd) }
+      }
+      return true
+    } catch { return false }
+  }
+
   function execHidden(cmd, args, opts) {
     return new Promise((resolve) => {
       let child
@@ -365,65 +435,181 @@ function registerEnvIpc(deps = {}) {
     }
   }
 
+  // yt-dlp 接管大文件下载：走系统代理、多片段并发、分块 HTTP 下载（单文件也尽量拉满连接）
+  async function downloadViaYtdlp(ytdlpExe, url, dest, emit, onPct, label) {
+    const dir = path.dirname(dest)
+    try { fs.mkdirSync(dir, { recursive: true }) } catch {}
+    const prefix = `.ytdl-${process.pid}-${Date.now()}`
+    const cleanupTemp = () => {
+      try {
+        for (const f of fs.readdirSync(dir)) {
+          if (f.startsWith(prefix + '.')) { try { fs.rmSync(path.join(dir, f), { force: true }) } catch {} }
+        }
+      } catch {}
+    }
+    const outTpl = path.join(dir, `${prefix}.%(ext)s`)
+    const args = [
+      '--no-playlist', '--no-part', '--no-warnings', '--no-check-certificates',
+      '--newline', '--no-simulate',
+      '--retries', '10', '--fragment-retries', '10', '--socket-timeout', '30',
+      '--http-chunk-size', '8M', '-N', '16',
+      '-o', outTpl,
+    ]
+    const proxy = await proxyFor(url)
+    if (proxy) args.push('--proxy', proxy)
+    args.push(String(url))
+    emit({ type: 'item-log', message: `由 yt-dlp 接管下载 ${label}${proxy ? '（经系统代理）' : ''}，多连接并发拉满…` })
+    return await new Promise((resolve) => {
+      let child
+      try {
+        child = spawnImpl(ytdlpExe, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      } catch (e) {
+        emit({ type: 'item-log', message: `启动 yt-dlp 失败：${String((e && e.message) || e)}` })
+        return resolve(false)
+      }
+      trackChild(child)
+      let lastPct = -1
+      let errTail = ''
+      const onLine = (line) => {
+        const m = /(\d+(?:\.\d+)?)%/.exec(line)
+        if (m) {
+          const pct = Math.max(0, Math.min(100, Number(m[1]) || 0))
+          const rounded = Math.round(pct)
+          if (rounded !== lastPct) { lastPct = rounded; try { onPct(rounded) } catch {} }
+          return
+        }
+        if (/error/i.test(line) || /^ERROR/i.test(line)) errTail = (errTail + ' ' + line).slice(-400)
+        if (/^\[download\]\s+Destination:/i.test(line)) emit({ type: 'item-log', message: line.slice(0, 200) })
+      }
+      const outR = makeLineReader(onLine)
+      const errR = makeLineReader(onLine)
+      if (child.stdout && typeof child.stdout.on === 'function') child.stdout.on('data', (d) => outR.feed(d))
+      if (child.stderr && typeof child.stderr.on === 'function') child.stderr.on('data', (d) => errR.feed(d))
+      child.on('error', (e) => {
+        untrackChild(child)
+        cleanupTemp()
+        emit({ type: 'item-log', message: `yt-dlp 启动异常：${String((e && e.message) || e)}` })
+        resolve(false)
+      })
+      child.on('close', (code) => {
+        untrackChild(child)
+        outR.flush()
+        errR.flush()
+        if (cancelFlag) { cleanupTemp(); return resolve(false) }
+        if (code !== 0) {
+          cleanupTemp()
+          emit({ type: 'item-log', message: `yt-dlp 下载 ${label} 失败（退出码 ${code}）：${(errTail.trim() || '网络不可达').slice(0, 200)}` })
+          return resolve(false)
+        }
+        let produced = ''
+        try {
+          const files = fs.readdirSync(dir).filter((f) => f.startsWith(prefix + '.') && !/\.part$/i.test(f))
+          for (const f of files) {
+            const full = path.join(dir, f)
+            try { if (!produced || fs.statSync(full).size > fs.statSync(produced).size) produced = full } catch {}
+          }
+        } catch {}
+        if (!produced) {
+          cleanupTemp()
+          emit({ type: 'item-log', message: `yt-dlp 已退出但未找到输出文件（${label}）` })
+          return resolve(false)
+        }
+        try {
+          try { fs.rmSync(dest, { force: true }) } catch {}
+          fs.renameSync(produced, dest)
+          cleanupTemp()
+          try { onPct(100) } catch {}
+          resolve(true)
+        } catch (e) {
+          cleanupTemp()
+          emit({ type: 'item-log', message: `保存 ${label} 失败：${String((e && e.message) || e)}` })
+          try { fs.rmSync(produced, { force: true }) } catch {}
+          resolve(false)
+        }
+      })
+    })
+  }
+
   // 打包版不再内置 ffmpeg/ffprobe：首次配置环境时联网下载 FFmpeg 发行包（zip），解压提取所需 exe 到 tools 目录
-  async function installFfmpegBundle(p, emit, onPct, needNames) {
+  async function installFfmpegBundle(p, emit, onPct, needNames, ytdlpExe) {
     const urls = [
       'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
       'https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip',
+      'https://ghfast.top/https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip',
     ]
     const tmpZip = path.join(p.tools, '.ffmpeg-download.zip')
     const tmpDir = path.join(p.tools, '.ffmpeg-extract')
-    let got = false
     for (const url of urls) {
       if (cancelFlag) return false
-      emit({ type: 'item-log', message: `从网络下载 FFmpeg：${url}` })
+      emit({ type: 'item-log', message: `下载 FFmpeg：${url}` })
       try { if (exists(tmpZip)) fs.rmSync(tmpZip, { force: true }) } catch {}
-      got = await downloadFile(url, tmpZip, emit, onPct, { label: 'ffmpeg' })
-      if (got) break
-    }
-    if (!got) return false
-    try { if (exists(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
-    try { fs.mkdirSync(tmpDir, { recursive: true }) } catch {}
-    let extracted = false
-    try {
-      const r = spawnSync('tar', ['-xf', tmpZip, '-C', tmpDir], { windowsHide: true, timeout: 240000 })
-      if (r && r.status === 0) extracted = true
-    } catch {}
-    if (!extracted) {
-      try {
-        const cmd = `Expand-Archive -LiteralPath '${String(tmpZip).replace(/'/g, "''")}' -DestinationPath '${String(tmpDir).replace(/'/g, "''")}' -Force`
-        const r2 = spawnSync('powershell', ['-NoProfile', '-Command', cmd], { windowsHide: true, timeout: 300000 })
-        if (r2 && r2.status === 0) extracted = true
-      } catch {}
-    }
-    if (extracted) {
-      const wanted = new Set(needNames.map((x) => String(x).toLowerCase()))
-      const found = new Set()
-      const stack = [tmpDir]
-      let guard = 0
-      while (stack.length && found.size < wanted.size && guard++ < 5000) {
-        const dir = stack.pop()
-        let entries = []
-        try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { entries = [] }
-        for (const e of entries) {
-          const full = path.join(dir, e.name)
-          if (e.isDirectory()) { stack.push(full); continue }
-          const low = e.name.toLowerCase()
-          if (!wanted.has(low) || found.has(low)) continue
-          try {
-            fs.mkdirSync(p.tools, { recursive: true })
-            fs.copyFileSync(full, path.join(p.tools, low))
-            found.add(low)
-            emit({ type: 'item-log', message: `已解压安装：${low}` })
-          } catch {}
+      let got = false
+      // yt-dlp 已就绪时优先由它接管下载；失败或校验不通过再回退内置多连接下载
+      if (ytdlpExe && exists(ytdlpExe)) {
+        got = await downloadViaYtdlp(ytdlpExe, url, tmpZip, emit, onPct, 'ffmpeg')
+        if (got && !fileLooksValid(tmpZip, { minBytes: 1024 * 1024, zip: true })) {
+          emit({ type: 'item-log', message: 'yt-dlp 下载的 FFmpeg 压缩包校验失败，改用内置多连接下载…' })
+          try { fs.rmSync(tmpZip, { force: true }) } catch {}
+          got = false
         }
       }
+      if (!got && !cancelFlag) {
+        got = await downloadFile(url, tmpZip, emit, onPct, { label: 'ffmpeg' })
+        if (got && !fileLooksValid(tmpZip, { minBytes: 1024 * 1024, zip: true })) {
+          emit({ type: 'item-log', message: 'FFmpeg 压缩包校验失败，尝试下一个下载源…' })
+          try { fs.rmSync(tmpZip, { force: true }) } catch {}
+          got = false
+        }
+      }
+      if (!got) continue
+      try { if (exists(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
+      try { fs.mkdirSync(tmpDir, { recursive: true }) } catch {}
+      let extracted = false
+      try {
+        const r = spawnSync('tar', ['-xf', tmpZip, '-C', tmpDir], { windowsHide: true, timeout: 240000 })
+        if (r && r.status === 0) extracted = true
+      } catch {}
+      if (!extracted) {
+        try {
+          const cmd = `Expand-Archive -LiteralPath '${String(tmpZip).replace(/'/g, "''")}' -DestinationPath '${String(tmpDir).replace(/'/g, "''")}' -Force`
+          const r2 = spawnSync('powershell', ['-NoProfile', '-Command', cmd], { windowsHide: true, timeout: 300000 })
+          if (r2 && r2.status === 0) extracted = true
+        } catch {}
+      }
+      if (extracted) {
+        const wanted = new Set(needNames.map((x) => String(x).toLowerCase()))
+        const found = new Set()
+        const stack = [tmpDir]
+        let guard = 0
+        while (stack.length && found.size < wanted.size && guard++ < 5000) {
+          const dir = stack.pop()
+          let entries = []
+          try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { entries = [] }
+          for (const e of entries) {
+            const full = path.join(dir, e.name)
+            if (e.isDirectory()) { stack.push(full); continue }
+            const low = e.name.toLowerCase()
+            if (!wanted.has(low) || found.has(low)) continue
+            try {
+              if (!fileLooksValid(full, { minBytes: 100 * 1024, pe: true })) {
+                emit({ type: 'item-log', message: `跳过无效文件：${low}` })
+                continue
+              }
+              fs.mkdirSync(p.tools, { recursive: true })
+              fs.copyFileSync(full, path.join(p.tools, low))
+              found.add(low)
+              emit({ type: 'item-log', message: `已解压安装：${low}` })
+            } catch {}
+          }
+        }
+      }
+      try { fs.rmSync(tmpZip, { force: true }) } catch {}
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
+      const done = needNames.every((n) => exists(path.join(p.tools, n)))
+      if (done) { try { onPct(100) } catch {}; return true }
+      emit({ type: 'item-log', message: '当前下载源的 FFmpeg 包不可用，尝试下一个下载源…' })
     }
-    try { fs.rmSync(tmpZip, { force: true }) } catch {}
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch {}
-    const done = needNames.every((n) => exists(path.join(p.tools, n)))
-    if (done) { try { onPct(100) } catch {} }
-    return done
+    return false
   }
 
   async function installEngine(p, emit, onPct) {
@@ -453,8 +639,8 @@ function registerEnvIpc(deps = {}) {
     if (!need.ytdlp && !need.ffmpeg.length) return { ok: true, error: '' }
     if (cancelFlag) return { ok: false, error: '已取消' }
 
-    // yt-dlp 与 ffmpeg 两个下载源互不依赖 → 并行下载（各自内部再多连接分片），按权重合成同一进度条
-    const wYt = need.ytdlp ? (need.ffmpeg.length ? 25 : 100) : 0
+    // 先装 yt-dlp（下载引擎本体），装好后再由 yt-dlp 多线程接管 ffmpeg 大包下载，按权重合成同一进度条
+    const wYt = need.ytdlp ? (need.ffmpeg.length ? 20 : 100) : 0
     const wFf = need.ffmpeg.length ? 100 - wYt : 0
     const prog = { yt: 0, ff: 0 }
     let lastPct = -1
@@ -464,27 +650,32 @@ function registerEnvIpc(deps = {}) {
       const val = Math.round(prog.yt * wYt + prog.ff * wFf)
       if (val > lastPct) { lastPct = val; onPct(val) }
     }
-    const jobs = []
+    const ytdlpDest = path.join(p.tools, 'yt-dlp.exe')
     if (need.ytdlp) {
-      jobs.push((async () => {
-        const ok = await downloadFile('https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe', path.join(p.tools, 'yt-dlp.exe'), emit, (pct) => setProg('yt', pct / 100), { label: 'yt-dlp.exe' })
-        if (!ok) return cancelFlag ? '已取消' : '下载 yt-dlp.exe 失败（网络不可达）'
-        setProg('yt', 1)
-        return ''
-      })())
+      const urls = [
+        'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe',
+        'https://ghfast.top/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe',
+        'https://ghproxy.net/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe',
+      ]
+      let ok = false
+      for (const url of urls) {
+        if (cancelFlag) return { ok: false, error: '已取消' }
+        emit({ type: 'item-log', message: `优先下载 yt-dlp.exe：${url}` })
+        const got = await downloadFile(url, ytdlpDest, emit, (pct) => setProg('yt', pct / 100), { label: 'yt-dlp.exe' })
+        if (got && fileLooksValid(ytdlpDest, { minBytes: 1024 * 1024, pe: true })) { ok = true; break }
+        if (got) emit({ type: 'item-log', message: 'yt-dlp.exe 校验失败（不是有效的可执行文件），尝试备用下载源…' })
+        try { fs.rmSync(ytdlpDest, { force: true }) } catch {}
+      }
+      if (!ok) return { ok: false, error: cancelFlag ? '已取消' : '下载 yt-dlp.exe 失败（网络不可达或下载源异常）' }
+      setProg('yt', 1)
     }
     if (need.ffmpeg.length) {
-      jobs.push((async () => {
-        const ok = await installFfmpegBundle(p, emit, (pct) => setProg('ff', pct / 100), need.ffmpeg)
-        if (!ok) return cancelFlag ? '已取消' : '下载 ffmpeg/ffprobe 失败（网络不可达或解压失败），请检查网络后重试'
-        setProg('ff', 1)
-        const still = need.ffmpeg.filter((n) => !exists(path.join(p.tools, n)))
-        if (still.length) return '安装 ' + still.join('/') + ' 失败'
-        return ''
-      })())
+      const ok = await installFfmpegBundle(p, emit, (pct) => setProg('ff', pct / 100), need.ffmpeg, exists(ytdlpDest) ? ytdlpDest : '')
+      if (!ok) return { ok: false, error: cancelFlag ? '已取消' : '下载 ffmpeg/ffprobe 失败（网络不可达或解压失败），请检查网络后重试' }
+      setProg('ff', 1)
+      const still = need.ffmpeg.filter((n) => !exists(path.join(p.tools, n)))
+      if (still.length) return { ok: false, error: '安装 ' + still.join('/') + ' 失败' }
     }
-    const errs = (await Promise.all(jobs)).filter(Boolean)
-    if (errs.length) return { ok: false, error: errs[0] }
     return { ok: true, error: '' }
   }
 
@@ -551,15 +742,15 @@ function registerEnvIpc(deps = {}) {
     const ctl = newAbort()
     const tmp = dest + '.part'
     try {
-      const res = await fetch(url, { redirect: 'follow', signal: ctl.signal })
-      if (!res.ok || !res.body) { emit({ type: 'item-log', message: `下载失败 HTTP ${res.status}（${label}）` }); return false }
+      const res = await doFetch(url, { redirect: 'follow', signal: ctl.signal })
+      if (!res.ok || !res.body) { cancelBody(res.body); emit({ type: 'item-log', message: `下载失败 HTTP ${res.status}（${label}）` }); return false }
       const total = Number(res.headers.get('content-length')) || 0
       fs.mkdirSync(path.dirname(dest), { recursive: true })
       const fh = await fs.promises.open(tmp, 'w')
       let got = 0
       let lastAt = 0
       try {
-        for await (const chunk of res.body) {
+        for await (const chunk of bodyChunks(res.body)) {
           if (cancelFlag) throw new Error('已取消')
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
           await fh.write(buf)
@@ -591,7 +782,7 @@ function registerEnvIpc(deps = {}) {
 
   // 多连接分片下载：文件按 ~2MB 分片，6 个并发 Range 连接各写各自偏移；任一分片失败重试 3 次
   async function downloadRangeParallel(url, tmp, total, emit, onPct, label) {
-    const workers = 6
+    const workers = 8
     const chunkSize = Math.max(1024 * 1024, Math.min(8 * 1024 * 1024, Math.ceil(total / (workers * 2))))
     const jobs = []
     for (let start = 0; start < total; start += chunkSize) jobs.push({ start, end: Math.min(total, start + chunkSize) - 1 })
@@ -605,13 +796,18 @@ function registerEnvIpc(deps = {}) {
     let nextIdx = 0
     let got = 0
     let lastAt = 0
+    let lastReported = -1
     let failed = false
+    const emitPct = (value) => {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(value) || 0)))
+      if (pct > lastReported) { lastReported = pct; onPct(pct) }
+    }
     const bump = (n) => {
-      got += n
+      got = Math.max(0, got + n)
       const now = Date.now()
       if (got >= total || now - lastAt >= 180) {
         lastAt = now
-        onPct(Math.min(100, Math.round((got / total) * 100)))
+        emitPct((got / total) * 100)
       }
     }
     const worker = async () => {
@@ -625,21 +821,25 @@ function registerEnvIpc(deps = {}) {
           let ok = false
           for (let attempt = 1; attempt <= 3 && !ok && !failed && !cancelFlag; attempt++) {
             const ctl = newAbort()
+            let attemptGot = 0
             try {
-              const res = await fetch(url, { redirect: 'follow', headers: { Range: `bytes=${job.start}-${job.end}` }, signal: ctl.signal })
-              if (res.status !== 206) { try { await res.body?.cancel() } catch {}; throw new Error('HTTP ' + res.status) }
+              const res = await doFetch(url, { redirect: 'follow', headers: { Range: `bytes=${job.start}-${job.end}` }, signal: ctl.signal })
+              if (res.status !== 206) { cancelBody(res.body); throw new Error('HTTP ' + res.status) }
               let pos = job.start
-              for await (const chunk of res.body) {
+              for await (const chunk of bodyChunks(res.body)) {
                 if (failed || cancelFlag) throw new Error('已取消')
                 const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
                 if (!buf.length) continue
                 await fh.write(buf, 0, buf.length, pos)
                 pos += buf.length
+                attemptGot += buf.length
                 bump(buf.length)
               }
               if (pos !== job.end + 1) throw new Error('分片未下完')
               ok = true
             } catch (e) {
+              // 失败分片重试前扣回本次已计入的进度，避免重试把进度虚增到 100%
+              if (attemptGot) bump(-attemptGot)
               if (cancelFlag) break
               if (attempt >= 3) {
                 failed = true
@@ -668,7 +868,7 @@ function registerEnvIpc(deps = {}) {
     let rangeOk = false
     const pctl = newAbort()
     try {
-      const res = await fetch(url, { redirect: 'follow', headers: { Range: 'bytes=0-0' }, signal: pctl.signal })
+      const res = await doFetch(url, { redirect: 'follow', headers: { Range: 'bytes=0-0' }, signal: pctl.signal })
       const cr = res.headers.get('content-range') || ''
       const m = /\/(\d+)\s*$/.exec(cr)
       if (res.status === 206 && m) {
@@ -678,17 +878,18 @@ function registerEnvIpc(deps = {}) {
         const cl = Number(res.headers.get('content-length')) || 0
         if (res.status === 200 && cl > 0) total = cl
       } else {
+        cancelBody(res.body)
         emit({ type: 'item-log', message: `下载失败 HTTP ${res.status}（${label}）` })
         return false
       }
-      try { await res.body?.cancel() } catch {}
+      cancelBody(res.body)
     } catch (e) {
       if (!cancelFlag) emit({ type: 'item-log', message: `探测下载源失败：${String((e && e.message) || e)}` })
     } finally { doneAbort(pctl) }
     if (cancelFlag) return false
     // 2) 大文件优先多连接分片
     if (rangeOk && total >= 4 * 1024 * 1024) {
-      emit({ type: 'item-log', message: `多线程下载 ${label}（${(total / 1048576).toFixed(1)} MB，6 连接分片）` })
+      emit({ type: 'item-log', message: `多线程下载 ${label}（${(total / 1048576).toFixed(1)} MB，8 连接分片）` })
       const ok = await downloadRangeParallel(url, tmp, total, emit, onPct, label)
       if (ok) {
         try { fs.renameSync(tmp, dest); onPct(100); return true } catch (e) { emit({ type: 'item-log', message: `写入 ${label} 失败：${String((e && e.message) || e)}` }); return false }
@@ -984,7 +1185,7 @@ function registerEnvIpc(deps = {}) {
     return { ok: true }
   })
 
-  return { getStatus: () => getStatus(), _internal: { downloadFile } }
+  return { getStatus: () => getStatus(), _internal: { downloadFile, downloadViaYtdlp, proxyFor, fileLooksValid } }
 }
 
 module.exports = { registerEnvIpc, ITEM_META }

@@ -48,6 +48,13 @@ function validateModelConfig(settingsIn, opts) {
   const errors = []
   const add = (field, code, message) => errors.push({ field, code, message })
 
+  // 接口地址：默认留空，由用户填写；提交了 baseUrl 字段时校验非空与协议（历史调用未带该字段则跳过，保持兼容）
+  if (Object.prototype.hasOwnProperty.call(s, 'baseUrl')) {
+    const baseUrl = clean(s.baseUrl)
+    if (!baseUrl) add('set-base', 'base-url-required', '请填写接口地址。')
+    else if (!/^https?:\/\//i.test(baseUrl)) add('set-base', 'base-url-invalid', '接口地址需以 http:// 或 https:// 开头。')
+  }
+
   const model = clean(s.model)
   if (!model) {
     add('set-model', 'model-required', '请填写主模型，或点击「查可用模型」选择可用模型。')

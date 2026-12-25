@@ -48,8 +48,8 @@ const LEGACY_SYSTEM_PROMPTS = Object.freeze([
 ])
 
 const DEFAULTS = Object.freeze({
-  baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  model: 'qwen-plus',
+  baseUrl: '',
+  model: '',
   aiMode: 'standard',
   extColor: 'accent',
   extFont: 'same',
@@ -75,6 +75,8 @@ const DEFAULTS = Object.freeze({
 
 // 历史遗留默认值：仅用于「一次性」迁移旧配置，不在每次读取时改写用户显式选中的模型。
 const OLD_DEFAULT_MODEL = 'deepseek-v4.1-flash-1214'
+// 旧版本曾把 qwen-plus 作为默认模型/占位值使用：仅用于识别并迁移历史脏配置，不再回填到界面。
+const LEGACY_DEFAULT_MODEL = 'qwen-plus'
 function cleanModelName(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
@@ -94,7 +96,7 @@ function migrateLegacyModelSlots(raw) {
     raw.model3 = 'glm-5.4'
     return true
   }
-  if (m === DEFAULTS.model && m2 === DEFAULTS.model && m3 === DEFAULTS.model) {
+  if (m === LEGACY_DEFAULT_MODEL && m2 === LEGACY_DEFAULT_MODEL && m3 === LEGACY_DEFAULT_MODEL) {
     raw.model2 = ''
     raw.model3 = ''
     return true
@@ -142,7 +144,7 @@ function migrateAdvancedModels(raw) {
   const wasAdvanced = String(raw.modelMode || '') === 'advanced'
   if (!hasAdvValue && !wasAdvanced) return false
   let changed = false
-  const isPlaceholder = (v) => !cleanModelName(v) || cleanModelName(v) === DEFAULTS.model
+  const isPlaceholder = (v) => !cleanModelName(v) || cleanModelName(v) === LEGACY_DEFAULT_MODEL
   if (cleanModelName(ll.main) && isPlaceholder(raw.model)) { raw.model = cleanModelName(ll.main); changed = true }
   if (cleanModelName(ll.b1) && !cleanModelName(raw.model2)) { raw.model2 = cleanModelName(ll.b1); changed = true }
   if (cleanModelName(ll.b2) && !cleanModelName(raw.model3)) { raw.model3 = cleanModelName(ll.b2); changed = true }
@@ -195,8 +197,8 @@ function normalizeSettings(raw) {
   const merged = mergeDefaults(j)
   merged.apiKey = j.keyEnc ? decryptApiKey(j) : typeof j.apiKey === 'string' ? j.apiKey : ''
   delete merged.keyEnc
-  // 主/备模型：只做 trim 与空值兜底，不再把用户显式保存的合法模型名（qwen-max / qwen4-max / glm-5.4 等）改写或清空
-  merged.model = cleanModelName(j.model) || DEFAULTS.model
+  // 主/备模型：只做 trim，不再回填任何默认模型名（模型选择框空白，由用户自行输入或查询选择）
+  merged.model = cleanModelName(j.model)
   merged.model2 = cleanModelName(j.model2)
   merged.model3 = cleanModelName(j.model3)
   // 旧落盘值 → 规格枚举（仅迁移旧默认/非法枚举，不覆盖用户合法自定义值）

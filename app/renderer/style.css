@@ -3677,8 +3677,13 @@ body.drag-over .main::after {
   margin-bottom: 10px;
 }
 
-.model-title-row > .tip-anchor {
+.model-title-row > .tip-anchor,
+.model-title-row > label {
   flex: none;
+}
+
+.model-title-row > label {
+  margin-bottom: 0;
 }
 
 .model-title-row > .btn.btn-inline {

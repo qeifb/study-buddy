@@ -68,6 +68,14 @@ done:
 FunctionEnd
 
 !macro customUnInstall
+  ; 完整卸载：清理开机自启注册表项与更新缓存目录（安装/更新时跳过，不打断覆盖安装）
+  ${ifNot} ${isUpdated}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "com.studybuddy.app"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "StudyBuddy"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "study-buddy"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "学伴答疑"
+    RMDir /r "$LOCALAPPDATA\study-buddy-updater"
+  ${EndIf}
   ${If} $SbDeleteUserData == "1"
     SetOutPath $TEMP
     ; un.sbRemoveUserData 开头是 Exch $R0（从栈取参数），调用前必须 Push 一个值；

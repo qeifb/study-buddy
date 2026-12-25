@@ -139,15 +139,10 @@
           <div class="modal-body">
             <div id="pane-api" class="tab-pane active">
               <div class="pane-title"><span class="pane-title-main">对话模型</span></div>
-              <div class="api-guide" id="api-guide">接口地址、密钥与模型名由服务商提供；查询可用模型不消耗额度。</div>
 
               <div class="field">
-                <div class="tip-anchor">
-                  <label>接口地址</label>
-                  <button class="tip-btn" type="button" data-tip="api-base">!</button>
-                  <div class="tip-pop" id="tip-api-base">填写服务商提供的接口地址，通常以 /v1 结尾，不要包含 /chat/completions。示例：https://dashscope.aliyuncs.com/compatible-mode/v1</div>
-                </div>
-                <input id="set-base" type="text" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" autocomplete="off" spellcheck="false">
+                <label>接口地址</label>
+                <input id="set-base" type="text" autocomplete="off" spellcheck="false">
                 <div class="local-model-row" id="local-model-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px">
                   <span class="field-tip" style="margin:0">本地模型预设：</span>
                   <button class="btn btn-inline" type="button" data-local-base="http://127.0.0.1:11434/v1">Ollama</button>
@@ -155,35 +150,25 @@
                   <button class="btn btn-inline" type="button" data-local-base="http://127.0.0.1:8080/v1">llama.cpp</button>
                   <button class="btn btn-inline" type="button" data-local-base="http://127.0.0.1:8000/v1">vLLM</button>
                 </div>
-                <div class="field-tip" id="local-model-tip" style="margin-top:6px">本地模型（OpenAI 兼容服务）：点击预设或手填 http://127.0.0.1:端口/v1，API Key 可留空（应用自动使用占位 Key）；本地模型不接收云端原生联网/思考参数，联网检索仍由应用端完成。</div>
               </div>
 
               <div class="field">
-                <div class="tip-anchor">
-                  <label>访问密钥（API Key）</label>
-                  <button class="tip-btn" type="button" data-tip="api-key">!</button>
-                  <div class="tip-pop" id="tip-api-key">密钥仅保存在本机设置文件，不会同步到其他设备；调用 AI 时仅用于向你配置的模型服务商发起请求。请勿把密钥分享给他人。</div>
-                </div>
-                <input id="set-key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+                <label>访问密钥（API Key）</label>
+                <input id="set-key" type="password" autocomplete="off" spellcheck="false">
               </div>
 
               <div class="field">
                 <div class="model-title-row">
-                  <div class="tip-anchor">
-                    <label>模型名称</label>
-                    <button class="tip-btn" type="button" data-tip="model">!</button>
-                    <div class="tip-pop" id="tip-model">可直接输入模型名，或点击右侧搜索按钮查找当前密钥可用的模型（查询不消耗额度）</div>
-                  </div>
-                  <button class="btn btn-inline model-caps-btn" id="btn-list-models" type="button" aria-label="查可用模型" title="查可用模型" data-tip="查可用模型"><span class="ico"><i data-ico="search" data-size="14"></i></span><span>查可用模型</span></button>
+                  <label>模型名称</label>
+                  <button class="btn btn-inline model-caps-btn" id="btn-list-models" type="button" aria-label="查可用模型"><span class="ico"><i data-ico="search" data-size="14"></i></span><span>查可用模型</span></button>
                   <span class="test-result" id="model-caps-head"></span>
                 </div>
                 <div id="settings-model-errors" class="model-errors" role="alert" hidden></div>
 
-                <div class="adv-mode-hint" id="general-mode-hint">一个主模型负责文字答疑与内容生成；识图与联网由应用内置引擎配合，纯文本模型也可保存。</div>
                 <div id="model-pane-general">
                   <div class="model-combo" id="model-combo">
-                    <input id="set-model" type="text" placeholder="qwen-plus-latest" autocomplete="off" spellcheck="false">
-                    <button class="model-toggle" id="btn-model-toggle" type="button" title="从可用模型里选" aria-label="从可用模型里选"><span class="ico"><i data-ico="chev-down" data-size="14"></i></span></button>
+                    <input id="set-model" type="text" autocomplete="off" spellcheck="false">
+                    <button class="model-toggle" id="btn-model-toggle" type="button" aria-label="从可用模型里选"><span class="ico"><i data-ico="chev-down" data-size="14"></i></span></button>
                     <div class="model-pop" id="model-pop" hidden>
                       <div class="model-pop-head" id="model-pop-head">还没拿到模型清单</div>
                       <div class="model-pop-list" id="model-pop-list"></div>
@@ -191,8 +176,8 @@
                   </div>
                   <div class="adv-dup" id="dup-model"><span></span></div>
                   <div class="model-combo" id="model-combo-2">
-                    <input id="set-model-2" type="text" placeholder="备用模型 2（第一个额度用光时自动启用）" autocomplete="off" spellcheck="false">
-                    <button class="model-toggle" id="btn-model-toggle-2" type="button" title="从可用模型里选" aria-label="从可用模型里选"><span class="ico"><i data-ico="chev-down" data-size="14"></i></span></button>
+                    <input id="set-model-2" type="text" placeholder="备用模型 2" autocomplete="off" spellcheck="false">
+                    <button class="model-toggle" id="btn-model-toggle-2" type="button" aria-label="从可用模型里选"><span class="ico"><i data-ico="chev-down" data-size="14"></i></span></button>
                     <div class="model-pop" id="model-pop-2" hidden>
                       <div class="model-pop-head" id="model-pop-head-2">还没拿到模型清单</div>
                       <div class="model-pop-list" id="model-pop-list-2"></div>
@@ -200,8 +185,8 @@
                   </div>
                   <div class="adv-dup" id="dup-model-2"><span></span></div>
                   <div class="model-combo" id="model-combo-3">
-                    <input id="set-model-3" type="text" placeholder="备用模型 3（前两个都不可用时启用）" autocomplete="off" spellcheck="false">
-                    <button class="model-toggle" id="btn-model-toggle-3" type="button" title="从可用模型里选" aria-label="从可用模型里选"><span class="ico"><i data-ico="chev-down" data-size="14"></i></span></button>
+                    <input id="set-model-3" type="text" placeholder="备用模型 3" autocomplete="off" spellcheck="false">
+                    <button class="model-toggle" id="btn-model-toggle-3" type="button" aria-label="从可用模型里选"><span class="ico"><i data-ico="chev-down" data-size="14"></i></span></button>
                     <div class="model-pop" id="model-pop-3" hidden>
                       <div class="model-pop-head" id="model-pop-head-3">还没拿到模型清单</div>
                       <div class="model-pop-list" id="model-pop-list-3"></div>
@@ -216,9 +201,9 @@
                 <div class="test-api-row">
                   <div class="test-api-left">
                     <span class="test-api-label">连接测试</span>
-                    <button class="icon-btn" id="btn-test-api" type="button" aria-label="测试对话模型连接" title="测试对话模型连接" data-tip="测试对话模型连接"><span class="ico"><i data-ico="plug" data-size="16"></i></span></button>
+                    <button class="icon-btn" id="btn-test-api" type="button" aria-label="测试对话模型连接"><span class="ico"><i data-ico="plug" data-size="16"></i></span></button>
                   </div>
-                  <div class="test-result" id="test-result">会发起一次真实请求，可能消耗少量额度</div>
+                  <div class="test-result" id="test-result"></div>
                 </div>
               </div>
             </div>
@@ -778,7 +763,7 @@
       <div id="modal-setup" class="modal-mask" hidden>
         <div class="modal wide" role="dialog" aria-modal="true" aria-label="配置系统环境">
           <div class="modal-head"><span>配置系统环境</span></div>
-          <div class="modal-sub">点一次「一键配置全部」即可同时并行下载安装转写运行环境（含 DirectML 显卡加速运行时）、SenseVoice 语音识别模型、下载引擎（yt-dlp + ffmpeg）（已装自动跳过）：大文件多线程分片下载，三路并行，全部就绪后弹窗会自动收起；本地 OCR 为可选项，可在条目点官方入口。DirectML / GPU 加速开关保持独立，不在此处修改。首次配置大约 3～15 分钟（取决于网速），过程中可以最小化窗口；关闭本窗口不会中断下载（右下角会显示后台进度条，可点击返回），也可以点「暂停」停止本次安装，已下载完成的部分会保留，之后点「继续安装」接着装。</div>
+          <div class="modal-sub">点「一键配置全部」三路并行安装转写环境（含 DirectML）、语音模型与下载引擎（yt-dlp + ffmpeg），已装自动跳过，大文件多线程分片下载；本地 OCR 为可选项。期间可最小化窗口，关闭本窗口不会中断下载（右下角显示进度，可点击返回），也可点「暂停」稍后「继续安装」。DirectML / GPU 加速开关独立设置，不在此处修改。</div>
           <div class="modal-body env-modal-body">
             <div id="env-overall" class="env-overall">正在检查系统环境…</div>
             <div id="env-items" class="env-items" role="list"></div>

@@ -1,44 +1,38 @@
-# 依赖
+# 依赖（由 package-lock.json 还原，不入库）
 node_modules/
 
-# 用户数据与运行目录（绝不能上传）
-data/
-_data/
+# Electron 运行时缓存与打包产物
 runtime/
-browser-profile/
-exports/
-app/exports/
-
-# 构建产物
 dist/
 dist-*/
-build/builder-debug.yml
-*.blockmap
-
-# 大体积运行时（用应用内「配置系统环境」现装）
-tools/pyenv/
-tools/models/
-tools/ocr_py/
-tools/vendor/ortdml/
-tools/vendor/sp/
-tools/vendor/knf/**/__pycache__/
+build/out/
 *.exe
-*.dll
-*.pyd
+*.msi
+*.7z
+*.zip
 
-# 日志与临时文件
+# 日志、本地数据与密钥（红线：绝不入库）
 *.log
-*.tmp
-.tmp/
-_*.js
-_*.mjs
-_*.cmd
-_shot*.png
-*.wav
-*.pyc
-__pycache__/
+data/
+settings.json
+.env
+.env.*
+API key.txt
+API key*.txt
+*.key
+# 并行工作副本（只保留主版本 app/）
+app-b03/
+app-b04/
 
-# 系统
+# 临时文件与工具缓存
+*.tmp
+*.bak
+*.bak-*
+.trae-html-share-packages/
+.screenshots/
+
+# 编辑器与系统
+.vscode/
+.idea/
 Thumbs.db
-desktop.ini
-.DS_Store
+Desktop.ini

@@ -1425,7 +1425,7 @@
     const testResult = document.getElementById('test-result')
     if (testResult) {
       testResult.className = 'test-result'
-      testResult.textContent = '用上面填的地址 / 模型名 / Key 真实请求一次，不用先保存'
+      testResult.textContent = ''
     }
 
     const sidebar = document.querySelector('.sidebar')
@@ -1982,8 +1982,8 @@
       const s = loader ? await loader() : null
       if (!s || typeof s !== 'object') return
       state.settings = s
-      setFieldValue('set-base', s.baseUrl || 'https://dashscope.aliyuncs.com/compatible-mode/v1')
-      setFieldValue('set-model', s.model || __builtinModel || 'qwen-plus')
+      setFieldValue('set-base', s.baseUrl || '')
+      setFieldValue('set-model', s.model || '')
       setFieldValue('set-model-2', s.model2 || '')
       setFieldValue('set-model-3', s.model3 || '')
       refreshAllDupMarks()
@@ -2291,8 +2291,6 @@
           input.value = base
           try { input.dispatchEvent(new Event('input', { bubbles: true })) } catch {}
         }
-        const tip = document.getElementById('local-model-tip')
-        if (tip) tip.textContent = `已填入本地模型地址：${base}。API Key 可留空（应用自动使用占位 Key）；请确认本地服务已启动并填好模型名。`
         try { toast('已填入本地模型地址：' + base, { kind: 'info' }) } catch {}
       })
     }

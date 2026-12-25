@@ -168,6 +168,8 @@ function isBilibiliUrl(u) {
 }
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+// yt-dlp 并发与重试参数：分片/分块多连接拉满并自动重试，提升视频与直链下载速度
+const YTDLP_FAST_ARGS = ['-N', '16', '--http-chunk-size', '8M', '--retries', '10', '--fragment-retries', '10', '--socket-timeout', '30']
 
 function isDirectMediaUrl(u) {
   const s = String(u || '').trim()
@@ -194,7 +196,7 @@ function downloadVideoTrack(url, dir, opts) {
     const ytdlp = path.join(tools, 'yt-dlp.exe')
     if (!fs.existsSync(ytdlp)) return resolve({ ok: false, error: 'engine-missing' })
     const outTpl = path.join(dir, 'video.%(ext)s')
-    const args = ['-f', 'bv[height<=720]/bv', '--no-playlist', '--no-warnings', '--no-check-certificates', '--newline', '--ffmpeg-location', tools, '-o', outTpl]
+    const args = ['-f', 'bv[height<=720]/bv', '--no-playlist', '--no-warnings', '--no-check-certificates', '--newline', ...YTDLP_FAST_ARGS, '--ffmpeg-location', tools, '-o', outTpl]
     if (isBilibiliUrl(url)) args.push('--referer', 'https://www.bilibili.com/')
     args.push(String(url))
     const cp = spawn(ytdlp, args, { windowsHide: true })
@@ -253,7 +255,7 @@ function downloadWithYtdlp(url, opts = {}) {
     const fmtSel = wantVideo ? 'bv*[height<=720]+ba/b[height<=720]/b' : 'ba/b'
     const args = [
       '--no-playlist', '--no-warnings', '--no-check-certificates',
-      '--newline', '--no-simulate', '--ffmpeg-location', tools,
+      '--newline', '--no-simulate', ...YTDLP_FAST_ARGS, '--ffmpeg-location', tools,
       '--print-to-file', 'after_move:%(title)s', titleFile,
       '-f', fmtSel,
       '-o', outTpl,
