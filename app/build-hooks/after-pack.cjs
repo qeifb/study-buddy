@@ -18,6 +18,9 @@ const PRUNE = [
   'vk_swiftshader.dll',
   'vk_swiftshader_icd.json',
   'vulkan-1.dll',
+  // 200% 缩放用的额外位图资源；缺失时 Chromium 回退 100% 资源，不影响功能。
+  // 第106轮：随包加入性能测试语音素材（约 0.3MB）后靠移除它把安装包继续压在 100MiB 内。
+  'chrome_200_percent.pak',
 ]
 
 exports.default = async function afterPack (context) {

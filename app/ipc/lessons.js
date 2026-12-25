@@ -141,10 +141,18 @@ function registerLessonsIpc(deps = {}) {
       const integrity = notes.checkIntegrity()
       let state = {}
       try { state = typeof notes.readCheckState === 'function' ? notes.readCheckState() : {} } catch {}
+      // 第106轮：检查频率以设置为准（默认每次对话前 = 1），不再误报成 .total-check.json 里的旧值 0
+      let every = 1
+      try {
+        const s = typeof readSettings === 'function' ? readSettings() : null
+        const v = Number(s && s.totalCheckEvery)
+        if ([0, 1, 3, 5, 10].includes(v)) every = v
+      } catch {}
       return {
         ok: true,
         ...(integrity && typeof integrity === 'object' ? integrity : {}),
-        every: integrity && integrity.every !== undefined ? integrity.every : ((state && state.every) || 0),
+        every,
+        checkState: state,
       }
     } catch (err) {
       log('total', `读取日志索引状态失败：${errText(err)}`)

@@ -818,6 +818,27 @@ async function chat(payload, options) {
         }
       } catch {}
     }
+    // ①.7 课程记录索引（Total.md）维护（第106轮）：按「设置 → 其他设置 → 课程记录索引 → 检查频率」
+    // （默认每次对话前 = 1）在提问前做一次日志完整性检查并按需补齐摘要；结构化调用（skipPersona）不触发。
+    if (mainChat && p.skipPersona !== true && p.skipTotalCheck !== true) {
+      try {
+        const tr = require('./total-refresh')
+        if (tr && typeof tr.checkBeforeAsk === 'function') {
+          const ck = await tr.checkBeforeAsk({
+            chat: async (o) => chat(Object.assign({}, o, { skipPersona: true }), { readSettings: () => settings, log }),
+            settings,
+            say: (stage, text) => { try { log(`[total:${stage || ''}] ${text || ''}`) } catch {} },
+          })
+          if (ck && ck.check) {
+            const integ = ck.integrity || {}
+            log(`[ai:chat] 课程记录索引检查完成 clean=${Boolean(integ.clean)} 索引=${integ.total || 0} 篇/日志=${integ.files || 0} 篇 补齐=${(ck.repaired && ck.repaired.added) || 0}`)
+          }
+        }
+      } catch (e) {
+        log(`[ai:chat] 课程记录索引检查失败：${String((e && e.message) || e).slice(0, 120)}`)
+      }
+      if (isAborted()) return buildAborted()
+    }
     // wantWeb 主链判据统一由 chatFlow.decideWantWeb 决定（七条件公式）；
     // 显式 enableSearch === true（结构化调用，如校对/视觉）仍走模型自带搜索。
     const smallTalkQuestion = Boolean(chatFlow && typeof chatFlow.isSmallTalk === 'function' && chatFlow.isSmallTalk(question))

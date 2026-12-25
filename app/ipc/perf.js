@@ -151,7 +151,7 @@ function registerPerfIpc(deps = {}) {
   ipcMain.handle('perf:bench', async (event, opts) => {
     const tools = toolsDir()
     const pyenv = path.join(tools, 'pyenv', 'Scripts', 'python.exe')
-    if (!fs.existsSync(pyenv)) return fail('语音转写运行环境还没装好（缺少 tools/pyenv），请在「配置系统环境」点击「下载引擎」')
+    if (!fs.existsSync(pyenv)) return fail('语音转写运行环境还没装好（缺少 tools/pyenv），请在「设置 → 其他设置 → 安装 / 修复转写环境」重新配置系统环境')
     const benchPy = path.join(tools, 'perf-bench.py')
     if (!fs.existsSync(benchPy)) return fail('缺少 tools/perf-bench.py')
     if (isBusy()) return fail('正在转码中，现在测出来的耗时不准确。请等这一节转码完成后再做性能测试。')
@@ -160,15 +160,17 @@ function registerPerfIpc(deps = {}) {
     if (!pyProbe.ok) return fail('语音转写运行环境起不来（python.exe 无法启动）：' + pyProbe.detail)
 
     const stamp = Date.now()
-    const media = path.join(os.tmpdir(), `sb-perf-media-${stamp}.wav`)
+    const speech = typeof toolsPaths.pickPerfSpeech === 'function'
+      ? toolsPaths.pickPerfSpeech(tools)
+      : path.join(tools, 'perf-speech-120s.wav')
+    const media = path.join(os.tmpdir(), `sb-perf-media-${stamp}${path.extname(speech) || '.wav'}`)
     const outJson = path.join(os.tmpdir(), `sb-perf-out-${stamp}.json`)
-    const speech = path.join(tools, 'perf-speech-120s.wav')
     const cleanup = () => {
       for (const f of [media, outJson]) {
         try { fs.rmSync(f, { force: true }) } catch {}
       }
     }
-    if (!fs.existsSync(speech)) return fail('缺少性能测试素材 tools/perf-speech-120s.wav')
+    if (!fs.existsSync(speech)) return fail('缺少性能测试素材 tools/perf-speech-120s.ogg（可在「设置 → 其他设置 → 安装 / 修复转写环境」重新配置系统环境）')
     try {
       fs.copyFileSync(speech, media)
     } catch (err) {

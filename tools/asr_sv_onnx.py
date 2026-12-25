@@ -250,7 +250,8 @@ class SenseVoiceOnnx:
         if self._force_dml and not self.dml_available:
             raise RuntimeError(
                 "DirectML 不可用：当前 onnxruntime 只提供 %s。"
-                "需要 tools/vendor/ortdml（onnxruntime-directml 1.24.4）" % (eps or ["无"])
+                "需要 onnxruntime-directml 运行时（tools/vendor/ortdml 或安装转写环境时 pip 安装的 onnxruntime-directml）——"
+                "请到「设置 → 其他设置 → 安装 / 修复转写环境」重新配置系统环境" % (eps or ["无"])
             )
         if self._force_dml and not os.path.exists(fp32):
             raise RuntimeError(

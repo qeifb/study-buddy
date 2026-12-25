@@ -70,6 +70,9 @@ FunctionEnd
 !macro customUnInstall
   ${If} $SbDeleteUserData == "1"
     SetOutPath $TEMP
+    ; un.sbRemoveUserData 开头是 Exch $R0（从栈取参数），调用前必须 Push 一个值；
+    ; 缺 Push 会导致 NSIS 栈下溢，运行时抛「安装损毁: 无效的操作代码（invalid opcode）」。
+    Push "${SB_USER_DATA_DIR}"
     Call un.sbRemoveUserData
   ${EndIf}
 !macroend

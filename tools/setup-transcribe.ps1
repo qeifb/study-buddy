@@ -394,7 +394,7 @@ if ($pipCode -ne 0) {
 "@
 }
 
-# ---------- 2.5 检查 vendor 运行时（knf 随包；ortdml 大体积不随包，缺失时联网安装 onnxruntime） ----------
+# ---------- 2.5 检查 SenseVoice 运行时（knf 随包；DirectML 显卡加速运行时 ortdml 大体积不随包，缺失时联网安装 onnxruntime-directml） ----------
 Step "检查 SenseVoice 运行时（tools\vendor）"
 $vendorMiss = @()
 $vendorFiles = @(
@@ -411,9 +411,12 @@ SenseVoice 运行前端文件缺失（tools\vendor\knf）：
 说明：当前安装包不完整，请重新安装或解压完整的应用安装包。
 "@
 }
-$ortdmlOk = (Test-Path (Join-Path $ToolsDir 'vendor\ortdml\onnxruntime\__init__.py')) -and (Test-Path (Join-Path $ToolsDir 'vendor\ortdml\onnxruntime\capi\DirectML.dll')) -and (Test-Path (Join-Path $ToolsDir 'vendor\ortdml\onnxruntime\capi\onnxruntime.dll'))
-if (-not $ortdmlOk) {
-    Step "联网安装 onnxruntime（安装包未内置 DirectML 运行时以减小体积）"
+$ortdmlOk = (Test-Path (Join-Path $ToolsDir 'vendor\ortdml\onnxruntime\capi\DirectML.dll'))
+$ortDmlPipOk = (Test-Path (Join-Path $Pyenv 'Lib\site-packages\onnxruntime\capi\DirectML.dll'))
+if (-not $ortdmlOk -and -not $ortDmlPipOk) {
+    # 第106轮：DirectML 显卡加速运行时有且只有这一个安装入口——归在「语音转写运行环境」这一步里，
+    # 随一键配置一起装好（pip 装 onnxruntime-directml 到虚拟环境；安装包不再内置 67MB 的 vendor/ortdml）。
+    Step "安装 DirectML 显卡加速运行时（onnxruntime-directml）"
     & $PyExe -m pip install onnxruntime-directml --disable-pip-version-check --only-binary=:all: -i $PyPiIndex
     if ($LASTEXITCODE -ne 0) {
         Warn "onnxruntime-directml 当前 Python 版本不可用，回退普通 onnxruntime（CPU，auto 模式自动走 CPU）…"
@@ -422,9 +425,9 @@ if (-not $ortdmlOk) {
     if ($LASTEXITCODE -ne 0) {
         Die "onnxruntime 联网安装失败（onnxruntime-directml / onnxruntime 都不可用），请检查网络后重试。"
     }
-    Ok "onnxruntime 已联网安装（DirectML 不可用时自动走 CPU）"
+    Ok "DirectML 显卡加速运行时已安装（onnxruntime-directml；不可用时自动走 CPU）"
 } else {
-    Ok "运行时齐全（knf / ortdml + DirectML）"
+    Ok "运行时齐全（含 DirectML 显卡加速运行时）"
 }
 
 # 若之前装过 nvidia-* / faster-whisper（旧版残留），主动卸掉，避免白占 2GB+

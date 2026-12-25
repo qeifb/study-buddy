@@ -410,7 +410,8 @@ function writeCheckState(st) {
 
 function getCheckEvery(settings) {
   const v = Number(settings && settings.totalCheckEvery)
-  return CHECK_LEVELS.includes(v) ? v : 0
+  // 第106轮：默认「每次对话前」（settings 缺省或非法值都回落到 1）
+  return CHECK_LEVELS.includes(v) ? v : 1
 }
 
 function setCheckEvery(n) {

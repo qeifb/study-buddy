@@ -348,7 +348,8 @@
 
               <div class="pane-divider"></div>
 
-              <div class="field">
+              <!-- 第106轮：GPU 硬件加速整块由 checkGpuStatus 控制显隐——DirectML 运行时未安装（dmlOk=false）时整行隐藏，不展示 -->
+              <div class="field" id="set-gpu-field" hidden>
                 <div id="set-accel-wrap">
                   <div class="switch-item" id="accel-wrap-auto">
                     <span class="tip-anchor">
@@ -393,32 +394,35 @@
                 </div>
               </div>
 
+              <!-- 第106轮：课程记录索引从「高级与维护」折叠里移出，单独一列正常展示（默认每次对话前） -->
+              <div class="pane-title">
+                <div class="tip-anchor">
+                  <span>课程记录索引</span>
+                  <button class="tip-btn" type="button" data-tip="totalnotes">!</button>
+                  <div class="tip-pop" id="tip-totalnotes">课程记录索引（Total.md）用于提问时快速找到相关记录；可设置检查频率或手动检查完整性。默认每次对话前检查。</div>
+                </div>
+              </div>
+              <div class="field" id="set-total-field">
+                <div class="test-row" style="flex-wrap:nowrap">
+                  <span class="switch-label" style="flex:none">检查频率</span>
+                  <select class="sel" id="set-total-check" style="flex:0 0 auto;min-width:170px">
+                    <option value="0">从不</option>
+                    <option value="1" selected>每次对话前</option>
+                    <option value="3">每 3 次对话前</option>
+                    <option value="5">每 5 次对话前</option>
+                    <option value="10">每 10 次对话前</option>
+                  </select>
+                  <button class="icon-btn sm" id="btn-check-total" type="button" aria-label="检查课程记录完整性" title="检查课程记录完整性" data-tip="检查课程记录完整性"><span class="ico"><i data-ico="shield-check" data-size="15"></i></span></button>
+                </div>
+                <div class="field-tip" id="set-total-hint" style="margin-top:6px" hidden></div>
+                <div class="hint" id="set-total-result" style="margin-top:6px;white-space:pre-wrap"></div>
+              </div>
+
               <div class="pane-divider"></div>
 
               <details class="adv-details" id="other-adv-maintenance">
-                <summary>高级与维护：课程记录索引、磁盘占用</summary>
+                <summary>高级与维护：磁盘占用</summary>
                 <div class="adv-details-body">
-                  <div class="tip-anchor">
-                    <span class="switch-label">课程记录索引</span>
-                    <button class="tip-btn" type="button" data-tip="totalnotes">!</button>
-                    <div class="tip-pop" id="tip-totalnotes">课程记录索引用于提问时快速找到相关记录；可设置检查频率或手动检查完整性。</div>
-                  </div>
-                  <div class="field">
-                    <div class="test-row" style="flex-wrap:nowrap">
-                      <span class="switch-label" style="flex:none">检查频率</span>
-                      <select class="sel" id="set-total-check" style="flex:0 0 auto;min-width:170px">
-                        <option value="0">从不</option>
-                        <option value="1" selected>每次对话前</option>
-                        <option value="3">每 3 次对话前</option>
-                        <option value="5">每 5 次对话前</option>
-                        <option value="10">每 10 次对话前</option>
-                      </select>
-                      <button class="icon-btn sm" id="btn-check-total" type="button" aria-label="检查课程记录完整性" title="检查课程记录完整性" data-tip="检查课程记录完整性"><span class="ico"><i data-ico="shield-check" data-size="15"></i></span></button>
-                    </div>
-                    <div class="field-tip" id="set-total-hint" style="margin-top:6px" hidden></div>
-                    <div class="hint" id="set-total-result" style="margin-top:6px;white-space:pre-wrap"></div>
-                  </div>
-                  <div class="pane-divider"></div>
                   <div class="pane-title disk-title-row">
                     <div class="tip-anchor">
                       <span>磁盘占用</span>

@@ -2007,7 +2007,7 @@
       setFieldValue('set-system-prompt', shownPrompt)
       if (promptEl) promptEl.dataset.echoed = promptEl.value
 
-      setSelectIfOption('set-total-check', s.totalCheckEvery === undefined ? '0' : String(s.totalCheckEvery))
+      setSelectIfOption('set-total-check', s.totalCheckEvery === undefined ? '1' : String(s.totalCheckEvery))
       const auto = document.getElementById('set-autostart')
       if (auto) auto.checked = !!s.autoStartEnabled
       const cacheClear = document.getElementById('set-cache-autoclear')
@@ -2024,13 +2024,17 @@
 
   function collectSettingsFromForm() {
     const chkAccel = document.getElementById('chk-accel')
+    // 第106轮：DirectML 未安装时 GPU 区块隐藏且开关禁用，此时保存设置不能把已有 accelMode 覆盖成 cpu
+    const gpuField = document.getElementById('set-gpu-field')
+    const gpuHidden = !chkAccel || chkAccel.disabled || (gpuField && gpuField.hidden) || chkAccel.dataset.dllOk === '0'
+    const savedMode = state.settings && ['auto', 'gpu', 'cpu'].includes(String(state.settings.accelMode)) ? String(state.settings.accelMode) : 'auto'
     const patch = {
       baseUrl: fieldValue('set-base').trim(),
       model: fieldValue('set-model').trim(),
       model2: fieldValue('set-model-2').trim(),
       model3: fieldValue('set-model-3').trim(),
       transSpeed: checkedValue('transspeed') || 'balanced',
-      accelMode: chkAccel && chkAccel.checked === false ? 'cpu' : (checkedValue('accelmode') || 'auto'),
+      accelMode: gpuHidden ? savedMode : (chkAccel && chkAccel.checked === false ? 'cpu' : (checkedValue('accelmode') || 'auto')),
       aiMode: checkedValue('aimode') || 'standard',
     }
     const keyEl = document.getElementById('set-key')
@@ -2910,7 +2914,7 @@
   async function refreshTotalNotesUI() {
     const s = state.settings && typeof state.settings === 'object' ? state.settings : {}
     const allowed = [0, 1, 3, 5, 10]
-    const every = allowed.includes(Number(s.totalCheckEvery)) ? Number(s.totalCheckEvery) : 0
+    const every = allowed.includes(Number(s.totalCheckEvery)) ? Number(s.totalCheckEvery) : 1
     setSelectIfOption('set-total-check', String(every))
     const out = document.getElementById('set-total-result')
     if (out) out.textContent = ''
@@ -3058,32 +3062,36 @@
 
   async function checkGpuStatus(silent) {
     const hint = document.getElementById('set-gpu-hint')
+    const gpuField = document.getElementById('set-gpu-field')
     if (api && api.gpu && typeof api.gpu.status === 'function') {
       try {
         const r = await api.gpu.status()
+        const hasDml = Boolean(r && r.dmlOk)
+        // 第106轮：DirectML 运行时没装（dmlOk=false）→ 整个「启用硬件加速转写（GPU）」区域隐藏不展示
+        if (gpuField) gpuField.hidden = !hasDml
         if (hint && r) {
           const mode = checkedValue('accelmode') || 'auto'
           const label = mode === 'gpu' ? '仅 GPU（强制 DirectML）' : mode === 'cpu' ? '仅 CPU（不使用 GPU）' : '自动分配'
           const raw = String(r.text || r.message || r.summary || '')
-          hint.textContent = r.dmlOk
+          hint.textContent = hasDml
             ? (raw && /显卡|GPU|NVIDIA|AMD/i.test(raw) ? `已启用显卡加速：${raw.replace(/^.*?(NVIDIA|AMD|Intel)[^·,，;；]*/i, '$1').slice(0, 80)}` : '已启用显卡加速')
             : '当前使用 CPU 转成文字'
-          hint.style.color = r.dmlOk ? 'var(--ok-text)' : ''
+          hint.style.color = hasDml ? 'var(--ok-text)' : ''
           const tech = document.getElementById('transcribe-tech-detail')
-          if (tech && r.dmlOk) tech.textContent = `${raw} · 当前档位：${label}`.trim()
+          if (tech && hasDml) tech.textContent = `${raw} · 当前档位：${label}`.trim()
         }
-        const noGpu = !(r && r.dmlOk)
         const wrap = document.getElementById('accel-wrap-auto')
-        if (wrap) wrap.classList.toggle('no-nvidia', noGpu)
+        if (wrap) wrap.classList.toggle('no-nvidia', !hasDml)
         const chk = document.getElementById('chk-accel')
         if (chk) {
-          chk.dataset.dllOk = r && r.dmlOk ? '1' : '0'
-          chk.disabled = noGpu
-          if (noGpu) chk.checked = false
+          chk.dataset.dllOk = hasDml ? '1' : '0'
+          chk.disabled = !hasDml
+          if (!hasDml) chk.checked = false
         }
         if (!silent && api && typeof api.log === 'function') api.log('[gpu] ' + (r && r.text ? r.text : ''))
         return r
       } catch (err) {
+        if (gpuField) gpuField.hidden = true
         if (hint) {
           hint.style.color = 'var(--err)'
           hint.textContent = `检测失败：${err && err.message ? err.message : err}`
@@ -3091,12 +3099,13 @@
         return null
       }
     }
+    if (gpuField) gpuField.hidden = true
     if (hint) {
       hint.style.color = 'var(--warn)'
       hint.textContent = '显卡检测服务未连接：请确认应用主进程已启动'
     }
     const chkFallback = document.getElementById('chk-accel')
-    if (chkFallback) chkFallback.disabled = false
+    if (chkFallback) { chkFallback.disabled = true; chkFallback.dataset.dllOk = '0' }
     return null
   }
 
@@ -3224,7 +3233,7 @@
         } catch (err) {
           if (Number(totalSel.dataset.opSeq || 0) !== seq) return
           if (state.settings) state.settings.totalCheckEvery = prev
-          setSelectIfOption('set-total-check', String(prev === undefined ? 0 : prev))
+          setSelectIfOption('set-total-check', String(prev === undefined ? 1 : prev))
           toast(`保存失败：${err && err.message ? err.message : err}`, { kind: 'warn' })
         }
       })
@@ -13579,9 +13588,16 @@
 
   function closeSetupModal() {
     envClearAutoClose()
+    const wasRunning = Boolean(_envUi.running)
     const mask = document.getElementById('modal-setup')
     if (mask && !mask.hidden) uiLeaveMask(mask, () => { mask.hidden = true; syncPanelBodyClasses() })
     else syncPanelBodyClasses()
+    // 第106轮：关闭配置窗口不会中断后台下载——给一条轻提示，避免用户以为下载停了
+    if (wasRunning) {
+      try {
+        if (typeof toast === 'function') toast('转写环境正在后台下载，可随时回到「设置 → 其他设置 → 安装 / 修复转写环境」查看进度', { kind: 'info' })
+      } catch {}
+    }
   }
 
   function openPerfModal(opts) {
@@ -14200,6 +14216,8 @@
     renderEnvItems()
     // 第103轮（§3）：后台刷新转写状态，不阻塞弹窗关闭与后续交互
     try { void checkTranscribe() } catch {}
+    // 第106轮：安装完成后重新检测显卡（DirectML 运行时随转写环境一起装好）→ 决定 GPU 加速区块显隐
+    setTimeout(() => { try { void checkGpuStatus(true) } catch {} }, 400)
   }
 
   async function runEnvInstallItem(id) {
@@ -14250,6 +14268,7 @@
     await refreshEnvPanel()
     renderEnvItems()
     try { await checkTranscribe() } catch {}
+    setTimeout(() => { try { void checkGpuStatus(true) } catch {} }, 400)
   }
 
   function renderEnvOverviewSafe(name) {
@@ -14504,7 +14523,7 @@
           if (note) {
             note.hidden = false
             note.style.whiteSpace = 'pre-wrap'
-            note.textContent = '怎么修：① 语音转写运行环境或 SenseVoice 模型缺失 → 打开「设置 → 其他设置 → 配置系统环境」点「下载引擎」；② 缺少性能测试组件或素材 → 补全 tools/perf-bench.py、tools/perf-speech-120s.wav 后点右上角「重新测试」；③ 显卡/驱动异常可先改用「仅 CPU」。修好后点右上角「重新测试」；也可以点右上角 × 关闭并放弃本次转码。'
+            note.textContent = '怎么修：① 语音转写运行环境或 SenseVoice 模型缺失 → 打开「设置 → 其他设置 → 安装 / 修复转写环境」→「一键配置全部」；② 缺少性能测试组件或素材 → 在「安装 / 修复转写环境」里重新配置系统环境（会补全 perf-bench.py 与 perf-speech-120s.ogg），然后点右上角「重新测试」；③ 显卡/驱动异常可先改用「仅 CPU」。修好后点右上角「重新测试」；也可以点右上角 × 关闭并放弃本次转码。'
           }
         }
         return

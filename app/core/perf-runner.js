@@ -48,14 +48,19 @@ function runBench(opts) {
   const exec = o.execFile
   const log = typeof o.log === 'function' ? o.log : () => {}
   const pyenv = path.join(tools, 'pyenv', 'Scripts', 'python.exe')
-  if (!fs.existsSync(pyenv)) return Promise.resolve(fail('语音转写运行环境还没装好（缺少 tools/pyenv），请在「配置系统环境」点击「下载引擎」'))
+  if (!fs.existsSync(pyenv)) return Promise.resolve(fail('语音转写运行环境还没装好（缺少 tools/pyenv），请在「设置 → 其他设置 → 安装 / 修复转写环境」重新配置系统环境'))
   const benchPy = path.join(tools, 'perf-bench.py')
   if (!fs.existsSync(benchPy)) return Promise.resolve(fail('缺少 tools/perf-bench.py'))
   if (typeof o.isBusy === 'function' && o.isBusy()) return Promise.resolve(fail('正在转码中，现在测出来的耗时不准确。请等这一节转码完成后再做性能测试。'))
-  const speech = path.join(tools, 'perf-speech-120s.wav')
-  if (!fs.existsSync(speech)) return Promise.resolve(fail('缺少性能测试素材 tools/perf-speech-120s.wav'))
+  // 第106轮：性能测试语音素材可为 wav / flac / ogg（安装包只带体积最小的 .ogg），按顺序取第一个存在的
+  let speech = ''
+  for (const n of ['perf-speech-120s.wav', 'perf-speech-120s.flac', 'perf-speech-120s.ogg']) {
+    const p = path.join(tools, n)
+    if (fs.existsSync(p)) { speech = p; break }
+  }
+  if (!speech) return Promise.resolve(fail('缺少性能测试素材 tools/perf-speech-120s.ogg（可在「设置 → 其他设置 → 安装 / 修复转写环境」重新配置系统环境）'))
   const stamp = Date.now()
-  const media = path.join(os.tmpdir(), `sb-perf-media-${stamp}.wav`)
+  const media = path.join(os.tmpdir(), `sb-perf-media-${stamp}${path.extname(speech) || '.wav'}`)
   const outJson = path.join(os.tmpdir(), `sb-perf-out-${stamp}.json`)
   const cleanup = () => { for (const f of [media, outJson]) { try { fs.rmSync(f, { force: true }) } catch {} } }
   try { fs.copyFileSync(speech, media) } catch (err) { cleanup(); return Promise.resolve(fail('测试音频准备失败：' + String((err && err.message) || err))) }

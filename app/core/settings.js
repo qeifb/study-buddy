@@ -54,7 +54,7 @@ const DEFAULTS = Object.freeze({
   extColor: 'accent',
   extFont: 'same',
   extFontSize: 'same',
-  totalCheckEvery: 0,
+  totalCheckEvery: 1,
   aiCacheClearOnExit: false,
   apiKey: '',
   transSpeed: 'balanced',
@@ -211,7 +211,7 @@ function normalizeSettings(raw) {
   if (!['accent', 'violet', 'red', 'green'].includes(merged.extColor)) merged.extColor = 'accent'
   if (!['same', 'sans', 'serif', 'kai'].includes(merged.extFont)) merged.extFont = 'same'
   if (!['same', 'bigger', 'smaller'].includes(merged.extFontSize)) merged.extFontSize = 'same'
-  if (![0, 1, 3, 5, 10].includes(Number(merged.totalCheckEvery))) merged.totalCheckEvery = 0
+  if (![0, 1, 3, 5, 10].includes(Number(merged.totalCheckEvery))) merged.totalCheckEvery = 1
   if (!['performance', 'balanced', 'quiet'].includes(merged.transSpeed)) merged.transSpeed = 'balanced'
   if (!['standard', 'creative', 'offline'].includes(merged.aiMode)) merged.aiMode = 'standard'
   // 视频下载引擎：仅保留应用内置后台引擎 auto/ytdlp；旧 ghost / ghost-first 迁移到 auto。

@@ -10,7 +10,7 @@ const toolsPaths = require('./tools-paths')
 const paths = require('../core/paths')
 
 const ITEM_META = [
-  { id: 'runtime', name: '语音转写运行环境', desc: 'Python 虚拟环境 + onnxruntime / numpy / kaldi_native_fbank', required: true, installable: true, sizeHint: '约 60MB（另需 Python 运行时）' },
+  { id: 'runtime', name: '语音转写运行环境', desc: 'Python 虚拟环境 + onnxruntime（含 DirectML 显卡加速运行时）/ numpy / kaldi_native_fbank', required: true, installable: true, sizeHint: '约 60MB（另需 Python 运行时；含 DirectML 显卡加速）' },
   { id: 'model', name: 'SenseVoice 语音识别模型', desc: '安装到 tools\\models\\sensevoice-small', required: true, installable: true, sizeHint: '约 1GB' },
   { id: 'engine', name: '下载引擎 yt-dlp + ffmpeg', desc: '应用自带的命令行下载/转码组件（静默运行，无窗口）', required: true, installable: true, sizeHint: '约 120MB' },
   { id: 'ocr', name: 'OCR 引擎（可选本地）', desc: '可一键安装 RapidOCR（内置 Python 环境 + onnxruntime，中英文，纯文字校对无画面语义理解）到隔离目录 tools\\ocr_py；也支持 Tesseract（用 OCR_TESSERACT_BIN 或 SB_OCR_BIN 指向 tesseract.exe 即被检测）', required: false, installable: true, sizeHint: '约 90MB' },
@@ -58,13 +58,19 @@ function registerEnvIpc(deps = {}) {
     const hasOrtVendor = isDir(path.join(p.tools, 'vendor', 'ortdml', 'onnxruntime'))
     const hasNumpy = isDir(path.join(sp, 'numpy'))
     const hasKnf = isDir(path.join(p.tools, 'vendor', 'knf')) || isDir(path.join(sp, 'kaldi_native_fbank'))
+    // DirectML 显卡加速运行时：随包 vendor/ortdml，或安装转写环境时 pip 安装到 pyenv 的 onnxruntime-directml（两处都有 capi/DirectML.dll）
+    const hasDml = exists(path.join(p.tools, 'vendor', 'ortdml', 'onnxruntime', 'capi', 'DirectML.dll'))
+      || exists(path.join(sp, 'onnxruntime', 'capi', 'DirectML.dll'))
     const miss = []
     if (!hasPy) miss.push('Python 虚拟环境')
     if (!hasScript) miss.push('transcribe.py')
     if (!hasOrt && !hasOrtVendor) miss.push('onnxruntime')
     if (!hasNumpy) miss.push('numpy')
     if (!hasKnf) miss.push('kaldi_native_fbank')
-    return { installed: hasPy && hasScript && (hasOrt || hasOrtVendor) && hasNumpy && hasKnf, detail: miss.length ? `缺少：${miss.join('、')}` : '运行环境已就绪' }
+    const detail = miss.length
+      ? `缺少：${miss.join('、')}`
+      : (hasDml ? '运行环境已就绪（含 DirectML 显卡加速运行时）' : '运行环境已就绪（仅 CPU；可在配置时自动安装 DirectML 显卡加速运行时）')
+    return { installed: hasPy && hasScript && (hasOrt || hasOrtVendor) && hasNumpy && hasKnf, hasDml, detail }
   }
 
   function statusModel(p) {
@@ -309,7 +315,8 @@ function registerEnvIpc(deps = {}) {
       let copied = 0
       try {
         for (const name of fs.readdirSync(sib)) {
-          if (!/\.(py|ps1)$/i.test(name)) continue
+          // 第106轮：*.ogg（性能测试语音素材）随脚本一起复制到可写 tools 目录
+          if (!/\.(py|ps1|ogg|flac|wav)$/i.test(name)) continue
           const src = path.join(sib, name)
           const dst = path.join(p.tools, name)
           try {

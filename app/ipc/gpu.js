@@ -64,7 +64,9 @@ function getMachineNames(execFileImpl) {
 const GPU_SCRIPT = [
   'import json, os, sys',
   "tools = os.environ.get('STUDY_TOOLS') or ''",
-  "sys.path.insert(0, os.path.join(tools, 'vendor', 'ortdml'))",
+  "vendor = os.path.join(tools, 'vendor', 'ortdml')",
+  'if os.path.isdir(os.path.join(vendor, "onnxruntime")):',
+  '    sys.path.insert(0, vendor)',
   'sys.path.insert(0, tools)',
   "out = {'dmlOk': False, 'providers': [], 'name': '', 'err': ''}",
   'try:',
@@ -72,6 +74,7 @@ const GPU_SCRIPT = [
   "    out['providers'] = list(ort.get_available_providers())",
   "    out['dmlOk'] = 'DmlExecutionProvider' in out['providers']",
   "    out['ort'] = ort.__version__",
+  "    out['from'] = str(getattr(ort, '__file__', '') or '')",
   'except Exception as e:',
   "    out['err'] = str(e)[:200]",
   'print(json.dumps(out, ensure_ascii=False))',
@@ -93,13 +96,8 @@ function registerGpuIpc(deps = {}) {
     if (!fs.existsSync(pyenv)) {
       return { ok: false, hasNvidia: false, dllOk: false, dmlOk: false, text: '语音转写运行环境还没装，无法检测显卡' }
     }
-    const vendorOrt = path.join(tools, 'vendor', 'ortdml', 'onnxruntime')
-    if (!fs.existsSync(path.join(vendorOrt, 'capi', 'DirectML.dll'))) {
-      return {
-        ok: false, hasNvidia: false, dllOk: false, dmlOk: false,
-        text: '缺少 DirectML 运行时（tools\\vendor\\ortdml）——当前安装包不完整，请重新解压完整包。',
-      }
-    }
+    // 第106轮：DirectML 运行时有两个合法来源——随包 vendor/ortdml，或「安装转写环境」时 pip 装进 pyenv 的
+    // onnxruntime-directml（两者都带 capi/DirectML.dll）。不再因为缺 vendor/ortdml 就判定安装包不完整而拒绝检测。
     const tmp = path.join(os.tmpdir(), 'sb-gpu-check.py')
     try {
       const staging = `${tmp}.${process.pid}.tmp`
@@ -121,7 +119,10 @@ function registerGpuIpc(deps = {}) {
         if (dmlOk) {
           text = (name ? `检测到 ${name}；` : '') + 'DirectML 可用，转写将使用 GPU'
         } else {
-          text = '暂无发现 DirectML 可用设备；转写自动退回 CPU'
+          const noDmlRuntime = !providers.length || providers.every((x) => !/dml/i.test(String(x)))
+          text = noDmlRuntime
+            ? '未安装 DirectML 显卡加速运行时；转写将使用 CPU（可在「设置 → 其他设置 → 安装 / 修复转写环境」重新配置系统环境时自动安装）'
+            : '暂无发现 DirectML 可用设备；转写自动退回 CPU'
           log(`无 DirectML：providers=${providers.join('、') || '(空)'} err=${(info && info.err) || '(无)'}${parseOk === false ? ' parse=failed' : ''}`)
         }
         resolve({
@@ -129,6 +130,7 @@ function registerGpuIpc(deps = {}) {
           hasNvidia: dmlOk,
           dllOk: dmlOk,
           dmlOk,
+          installed: dmlOk,
           providers,
           ort: String((info && info.ort) || ''),
           name,

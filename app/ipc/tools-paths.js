@@ -66,6 +66,18 @@ function pickModelDir(toolsDir) {
   return prefer
 }
 
+// 第106轮：性能测试语音素材按体积从大到小找（安装包内置体积更小的 .ogg；开发机可能是 .wav / .flac）
+const PERF_SPEECH_NAMES = ['perf-speech-120s.wav', 'perf-speech-120s.flac', 'perf-speech-120s.ogg']
+
+function pickPerfSpeech(toolsDir) {
+  const tools = getToolsDir(toolsDir)
+  for (const n of PERF_SPEECH_NAMES) {
+    const p = path.join(tools, n)
+    try { if (fs.existsSync(p)) return p } catch {}
+  }
+  return path.join(tools, 'perf-speech-120s.ogg')
+}
+
 function transcribePaths(toolsDir) {
   const tools = getToolsDir(toolsDir)
   const pyenv = path.join(tools, 'pyenv')
@@ -78,7 +90,7 @@ function transcribePaths(toolsDir) {
     setup: path.join(tools, 'setup-transcribe.ps1'),
     downloadScript: path.join(tools, 'download-model.py'),
     perfBench: path.join(tools, 'perf-bench.py'),
-    perfSpeech: path.join(tools, 'perf-speech-120s.wav'),
+    perfSpeech: pickPerfSpeech(tools),
     modelDir,
   }
 }
@@ -87,5 +99,7 @@ module.exports = {
   getToolsDir,
   isSenseVoiceDir,
   pickModelDir,
+  pickPerfSpeech,
+  PERF_SPEECH_NAMES,
   transcribePaths,
 }
