@@ -13824,6 +13824,18 @@
     return { cls: item.required ? 'bad' : 'optional', text: item.required ? '未安装' : '可选' }
   }
 
+  // 并行安装时的总览行：列出所有仍在安装的项与各自进度（≥2 项并行时使用）
+  function envParallelLine() {
+    const items = (_envUi.status && _envUi.status.items) || []
+    const parts = []
+    for (const it of items) {
+      const r = _envUi.rows[it.id]
+      if (r && r.state === 'installing') parts.push(`${it.name} ${Math.round(Number(r.pct) || 0)}%`)
+    }
+    if (parts.length < 2) return ''
+    return `正在并行安装 ${parts.length} 项：${parts.join(' · ')}`
+  }
+
   function renderEnvOverall(text) {
     const el = document.getElementById('env-overall')
     if (!el) return
@@ -13997,8 +14009,9 @@
       _envUi.curTotal = Number(ev.total) || _envUi.curTotal
       _envUi.rows[id] = { state: 'installing', pct: 0, msg: ev.message || '' }
       envAppendLog(ev.message || '')
-      envSetResult('testing', ev.message || `正在安装 ${_envUi.curIndex}/${_envUi.curTotal} · ${ev.itemName || ''}…`)
-      renderEnvOverall(`正在安装 ${_envUi.curIndex}/${_envUi.curTotal} · ${ev.itemName || ''}…`)
+      const startLine = envParallelLine() || ev.message || `正在安装 ${_envUi.curIndex}/${_envUi.curTotal} · ${ev.itemName || ''}…`
+      envSetResult('testing', startLine)
+      renderEnvOverall(startLine)
       renderEnvItems()
       return
     }
@@ -14014,7 +14027,9 @@
       }
       const name = ev.itemName || (id && _envUi.status && (_envUi.status.items || []).find((x) => x.id === id) || {}).name || ''
       const pctTxt = Number.isFinite(pct) ? ` ${Math.round(pct)}%` : ''
-      const line = `正在安装 ${_envUi.curIndex || ''}/${_envUi.curTotal || ''} · ${name}${pctTxt}`
+      const idx = Number(ev.index) || _envUi.curIndex || ''
+      const tot = Number(ev.total) || _envUi.curTotal || ''
+      const line = envParallelLine() || `正在安装 ${idx}/${tot} · ${name}${pctTxt}`
       envSetResult('testing', line)
       renderEnvOverall(line)
       // 进度日志节流：同一项同一百分比不重复刷屏

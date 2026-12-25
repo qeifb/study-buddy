@@ -41,7 +41,10 @@ param(
     [string]$PyFile     = '',
     [string]$PyMirror   = 'https://registry.npmmirror.com/-/binary/python-build-standalone',
     # PyPI 镜像（国内加速）
-    [string]$PyPiIndex  = 'https://pypi.tuna.tsinghua.edu.cn/simple'
+    [string]$PyPiIndex  = 'https://pypi.tuna.tsinghua.edu.cn/simple',
+    # 应用内「一键配置全部」并行下载时传入：模型下载交给应用里的独立 model 任务（与 pip 同时进行），
+    # 本脚本只负责 Python 虚拟环境与依赖，跳过模型下载与依赖模型的加载自检（应用会在模型就绪后再自检）。
+    [switch]$SkipModel
 )
 
 # ⚠️ 关键：进入时保存原控制台编码，退出前恢复。
@@ -94,6 +97,88 @@ function Step($msg) { Write-Host ("[步骤] " + $msg) -ForegroundColor Cyan }
 function Ok($msg)   { Write-Host ("[完成] " + $msg) -ForegroundColor Green }
 function Warn($msg) { Write-Host ("[注意] " + $msg) -ForegroundColor Yellow }
 function Die($msg)  { Write-Host ("[失败] " + $msg) -ForegroundColor Red; Restore-ConsoleEncoding; exit 1 }
+
+# ---------- 多线程分片下载（curl.exe Range 并发；任何异常都回退到 Invoke-WebRequest 单连接） ----------
+function Get-CurlExe {
+    $cands = @()
+    try { if ($env:SystemRoot) { $cands += (Join-Path $env:SystemRoot 'System32\curl.exe') } } catch { }
+    try { $cmd = Get-Command curl.exe -ErrorAction SilentlyContinue; if ($cmd) { $cands += $cmd.Source } } catch { }
+    foreach ($c in $cands) { if ($c -and (Test-Path $c)) { return $c } }
+    return ''
+}
+
+function Invoke-ParallelDownload([string]$Url, [string]$OutFile, [int]$Threads = 6) {
+    $curl = Get-CurlExe
+    if (-not $curl) { return $false }
+    $len = [int64]0
+    try {
+        $head = [System.Net.HttpWebRequest]::Create($Url)
+        $head.Method = 'HEAD'
+        $head.Timeout = 30000
+        $head.UserAgent = 'Mozilla/5.0'
+        $resp = $head.GetResponse()
+        $len = [int64]$resp.ContentLength
+        $resp.Close()
+    } catch { $len = 0 }
+    if ($len -lt (16MB)) { return $false }
+    $n = [Math]::Max(2, [Math]::Min($Threads, 12))
+    $segSize = [int64][Math]::Ceiling($len / $n)
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("sb-pydl-" + [guid]::NewGuid().ToString('N'))
+    $procs = @()
+    $files = @()
+    try {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        for ($i = 0; $i -lt $n; $i++) {
+            $s = $segSize * $i
+            $e = [Math]::Min($len - 1, $s + $segSize - 1)
+            if ($s -gt $e) { break }
+            $part = Join-Path $dir ("part-{0:d2}.bin" -f $i)
+            $files += $part
+            $cargs = @('-L', '-s', '-S', '--retry', '2', '--connect-timeout', '20', '--max-time', '900', '-r', "$s-$e", '-o', $part, $Url)
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $curl
+            $psi.Arguments = ($cargs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $procs += [System.Diagnostics.Process]::Start($psi)
+        }
+        if ($procs.Count -lt 2) { return $false }
+        $deadline = (Get-Date).AddMinutes(15)
+        $alive = @($procs)
+        while ($alive.Count -gt 0 -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 300
+            $bad = $false
+            foreach ($p in $alive) { if ($p.HasExited -and $p.ExitCode -ne 0) { $bad = $true; break } }
+            if ($bad) { return $false }
+            $alive = @($alive | Where-Object { -not $_.HasExited })
+        }
+        $okAll = $true
+        foreach ($p in $procs) {
+            if (-not $p.HasExited) { try { $p.Kill() } catch { }; $okAll = $false; continue }
+            if ($p.ExitCode -ne 0) { $okAll = $false }
+        }
+        if (-not $okAll) { return $false }
+        $total = [int64]0
+        foreach ($f in $files) {
+            if (-not (Test-Path -LiteralPath $f)) { return $false }
+            $total += (Get-Item -LiteralPath $f).Length
+        }
+        if ($total -ne $len) { return $false }
+        $outFs = [System.IO.File]::Create($OutFile)
+        try {
+            foreach ($f in $files) {
+                $bytes = [System.IO.File]::ReadAllBytes($f)
+                $outFs.Write($bytes, 0, $bytes.Length)
+            }
+        } finally { $outFs.Close() }
+        return $true
+    } catch {
+        return $false
+    } finally {
+        foreach ($p in $procs) { try { if ($p -and -not $p.HasExited) { $p.Kill() } } catch { } }
+        try { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+    }
+}
 
 Write-Host ""
 Write-Host "===============================================" -ForegroundColor Magenta
@@ -187,6 +272,17 @@ if (Test-Path $PyExe) {
 
             $oldPP = $ProgressPreference
             $ProgressPreference = 'SilentlyContinue'
+            $pyGot = $false
+            Write-Host "       正在多线程下载便携版 Python（6 连接分片，约 45MB）…" -ForegroundColor DarkGray
+            try {
+                if (Invoke-ParallelDownload -Url $pyUrl -OutFile $pyTmp -Threads 6) {
+                    $pyGot = $true
+                    Write-Host "       多线程下载完成" -ForegroundColor DarkGray
+                } else {
+                    Write-Host "       多线程未成功，改用单连接下载…" -ForegroundColor DarkGray
+                }
+            } catch { }
+            if (-not $pyGot) {
             try {
                 Invoke-WebRequest -Uri $pyUrl -OutFile $pyTmp -UseBasicParsing -TimeoutSec 900
             } catch {
@@ -203,6 +299,7 @@ if (Test-Path $PyExe) {
        解压后把里面的 python 文件夹放到：$PortablePyDir
        （最终应是 $PortablePyExe）
 "@
+            }
             }
             $ProgressPreference = $oldPP
 
@@ -359,6 +456,9 @@ Ok "onnxruntime $($ortInfo[0]) 已就绪（EP: $($ortInfo[1])）"
 #   而 tools/download-model.py 的 REQUIRED 是 5 个，本脚本 :411 自己的提示也写「五个文件」。
 #   缺 bpe 时这里会误判「模型已存在」，随后转写直接失败。补齐为 5 件套。
 $needFiles = @('tokens.txt', 'am.mvn', 'chn_jpn_yue_eng_ko_spectok.bpe.model', 'model.fp32.onnx', 'model.int8.onnx')
+if ($SkipModel) {
+    Warn "已传入 -SkipModel：跳过模型下载与依赖模型的加载自检（应用并行任务会在虚拟环境就绪后立即多线程下载模型，完成后再自检）"
+} else {
 $missing = @()
 foreach ($nf in $needFiles) {
     $p = Join-Path $ModelDir $nf
@@ -370,7 +470,7 @@ if ($missing.Count -eq 0) {
     Step "下载 SenseVoice-Small 模型（约 1.1GB，取决于网速，可能要十几分钟）"
 
     # ★ 2026-11-15：模型从 whisper large-v3-turbo 换成 SenseVoice-Small。
-    #   下载逻辑仍然复用 tools\download-model.py（断点续传 + 进度 + 完整性校验），
+    #   下载逻辑仍然复用 tools\download-model.py（多线程分片 + 续传 + 进度 + 完整性校验），
     #   应用内「下载语音模型」按钮也调它，两处共用一个实现，避免行为漂移。
     #   那个脚本会双源混用（hf-mirror 拿 onnx/tokens、ModelScope 拿 am.mvn/bpe），
     #   原因写在它的文件头：单个源都凑不齐 5 个文件。
@@ -450,9 +550,14 @@ Set-Content -Path $tmp2 -Value $check -Encoding UTF8
 Push-Location $ToolsDir
 try { & $PyExe $tmp2 } finally { Pop-Location; Remove-Item $tmp2 -Force -ErrorAction SilentlyContinue }
 if ($LASTEXITCODE -ne 0) { Die "自检失败：SenseVoice 模型加载不了（详见上面的报错）。" }
+}
 
 Write-Host ""
-Ok "全部完成！系统环境已就绪。"
+if ($SkipModel) {
+    Ok "运行环境已就绪（模型下载与自检由应用的并行任务完成）。"
+} else {
+    Ok "全部完成！系统环境已就绪。"
+}
 
 # 结束前恢复控制台编码，避免调用方（.cmd）后续中文乱码
 Restore-ConsoleEncoding
