@@ -6,8 +6,38 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { spawn, spawnSync } = require('node:child_process')
+const { StringDecoder } = require('node:string_decoder')
 const toolsPaths = require('./tools-paths')
 const paths = require('../core/paths')
+
+// 第107轮：逐行读取子进程输出。
+// 用 StringDecoder 处理跨 chunk 的多字节 UTF-8 字符——直接用 String(d) 时，中文若正好被 64KB 管道分块截断，
+// 会被解成 U+FFFD「」乱码；stdout/stderr 还必须各用一个 reader，避免两路输出交叉拼接把半行切乱。
+function makeLineReader(onLine) {
+  const dec = new StringDecoder('utf8')
+  let buf = ''
+  const emitLine = (raw) => {
+    const line = String(raw == null ? '' : raw).replace(/\r$/, '').trim()
+    if (line) onLine(line)
+  }
+  return {
+    feed(chunk) {
+      try {
+        const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8')
+        buf += dec.write(b)
+      } catch {}
+      const lines = buf.split(/\r?\n/)
+      buf = lines.pop() || ''
+      for (const l of lines) emitLine(l)
+    },
+    flush() {
+      try { buf += dec.end() } catch {}
+      const rest = buf
+      buf = ''
+      for (const l of rest.split(/\r?\n/)) emitLine(l)
+    },
+  }
+}
 
 const ITEM_META = [
   { id: 'runtime', name: '语音转写运行环境', desc: 'Python 虚拟环境 + onnxruntime（含 DirectML 显卡加速运行时）/ numpy / kaldi_native_fbank', required: true, installable: true, sizeHint: '约 60MB（另需 Python 运行时；含 DirectML 显卡加速）' },
@@ -202,35 +232,29 @@ function registerEnvIpc(deps = {}) {
     ensureToolsScripts(p, emit)
     if (!exists(p.setup)) return { ok: false, error: `找不到安装脚本：${p.setup}` }
     emit({ type: 'item-log', message: `启动系统环境安装脚本：${p.setup}` })
-    let buf = ''
     const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', p.setup]
     // 并行一键配置时：模型下载交给独立的 model 任务（与 pip 安装同时进行），脚本里跳过模型与自检
     if (opts && opts.skipModel) args.push('-SkipModel')
-    const child = spawnImpl('powershell', args, { cwd: p.tools, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    // 统一 UTF-8：PYTHONUTF8/PYTHONIOENCODING 让脚本里的 pip / python 子进程输出 UTF-8（避免按 GBK 写出被按 UTF-8 解码成乱码）
+    const env = Object.assign({}, process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
+    const child = spawnImpl('powershell', args, { cwd: p.tools, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env })
     trackChild(child)
-    const pipe = (stream) => {
-      if (!stream || typeof stream.on !== 'function') return
-      stream.on('data', (d) => {
-        buf += String(d)
-        const lines = buf.split(/\r?\n/)
-        buf = lines.pop() || ''
-        for (const raw of lines) {
-          const line = raw.trim()
-          if (!line) continue
-          const mp = /(\d{1,3})\s*%/.exec(line)
-          if (mp) onPct(Math.max(0, Math.min(100, Number(mp[1]))))
-          emit({ type: 'item-log', message: line })
-        }
-      })
+    const onLine = (line) => {
+      const mp = /(\d{1,3})\s*%/.exec(line)
+      if (mp) onPct(Math.max(0, Math.min(100, Number(mp[1]))))
+      emit({ type: 'item-log', message: line })
     }
-    pipe(child.stdout)
-    pipe(child.stderr)
+    const outR = makeLineReader(onLine)
+    const errR = makeLineReader(onLine)
+    if (child.stdout && typeof child.stdout.on === 'function') child.stdout.on('data', (d) => outR.feed(d))
+    if (child.stderr && typeof child.stderr.on === 'function') child.stderr.on('data', (d) => errR.feed(d))
     const code = await new Promise((resolve) => {
       child.on('close', (c) => resolve(c))
       child.on('error', (err) => { emit({ type: 'item-log', message: '[失败] ' + String((err && err.message) || err) }); resolve(-1) })
     })
     untrackChild(child)
-    if (buf.trim()) emit({ type: 'item-log', message: buf.trim() })
+    outR.flush()
+    errR.flush()
     return { ok: code === 0, error: code === 0 ? '' : `安装脚本退出码 ${code}` }
   }
 
@@ -242,7 +266,6 @@ function registerEnvIpc(deps = {}) {
     const env = Object.assign({}, process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' })
     const child = spawnImpl(p.py, [p.downloadScript, '--dest', p.modelDir], { cwd: p.tools, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env })
     trackChild(child)
-    let buf = ''
     let lastPct = -1
     const handleLine = (line) => {
       const m = /^PROGRESS (\d+) (\d+) (.+)$/.exec(line)
@@ -256,23 +279,17 @@ function registerEnvIpc(deps = {}) {
         emit({ type: 'item-log', message: line })
       }
     }
-    if (child.stdout && typeof child.stdout.on === 'function') {
-      child.stdout.on('data', (d) => {
-        buf += String(d)
-        const lines = buf.split(/\r?\n/)
-        buf = lines.pop() || ''
-        for (const raw of lines) { const l = raw.trim(); if (l) handleLine(l) }
-      })
-    }
-    if (child.stderr && typeof child.stderr.on === 'function') {
-      child.stderr.on('data', (d) => { const l = String(d).trim(); if (l) emit({ type: 'item-log', message: l.slice(0, 400) }) })
-    }
+    const outR = makeLineReader(handleLine)
+    const errR = makeLineReader((line) => emit({ type: 'item-log', message: line.slice(0, 400) }))
+    if (child.stdout && typeof child.stdout.on === 'function') child.stdout.on('data', (d) => outR.feed(d))
+    if (child.stderr && typeof child.stderr.on === 'function') child.stderr.on('data', (d) => errR.feed(d))
     const code = await new Promise((resolve) => {
       child.on('close', (c) => resolve(c))
       child.on('error', (err) => { emit({ type: 'item-log', message: '[失败] ' + String((err && err.message) || err) }); resolve(-1) })
     })
     untrackChild(child)
-    if (buf.trim()) handleLine(buf.trim())
+    outR.flush()
+    errR.flush()
     return { ok: code === 0, error: code === 0 ? '' : `模型下载脚本退出码 ${code}` }
   }
 
@@ -492,12 +509,11 @@ function registerEnvIpc(deps = {}) {
     const args = ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-warn-script-location', '--upgrade', '--target', dest, 'rapidocr-onnxruntime']
     let child
     try {
-      child = spawnImpl(p.py, args, { cwd: p.tools, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: Object.assign({}, process.env, { PYTHONIOENCODING: 'utf-8' }) })
+      child = spawnImpl(p.py, args, { cwd: p.tools, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: Object.assign({}, process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }) })
     } catch (e) {
       return { ok: false, error: '启动 pip 失败：' + String((e && e.message) || e) }
     }
     trackChild(child)
-    let buf = ''
     let errTail = ''
     let pct = 5
     const onLine = (line) => {
@@ -509,23 +525,17 @@ function registerEnvIpc(deps = {}) {
       else if (/Installing collected packages/i.test(l)) { pct = 92; onPct(pct) }
       else if (/Successfully installed/i.test(l)) { pct = 98; onPct(pct) }
     }
-    const pipe = (stream) => {
-      if (!stream || typeof stream.on !== 'function') return
-      stream.on('data', (d) => {
-        buf += String(d)
-        const lines = buf.split(/\r?\n/)
-        buf = lines.pop() || ''
-        for (const line of lines) onLine(line)
-      })
-    }
-    pipe(child.stdout)
-    pipe(child.stderr)
+    const outR = makeLineReader(onLine)
+    const errR = makeLineReader(onLine)
+    if (child.stdout && typeof child.stdout.on === 'function') child.stdout.on('data', (d) => outR.feed(d))
+    if (child.stderr && typeof child.stderr.on === 'function') child.stderr.on('data', (d) => errR.feed(d))
     const code = await new Promise((resolve) => {
       child.on('close', (c) => resolve(c))
       child.on('error', (err) => { onLine('[失败] ' + String((err && err.message) || err)); resolve(-1) })
     })
     untrackChild(child)
-    if (buf.trim()) onLine(buf.trim())
+    outR.flush()
+    errR.flush()
     if (code !== 0) {
       const why = (errTail.split(/\r?\n/).filter((x) => x.trim()).slice(-2).join(' ') || ('退出码 ' + code)).slice(0, 200)
       return { ok: false, error: '本地 OCR 安装失败（pip 退出码 ' + code + '）：' + why }
@@ -750,13 +760,21 @@ function registerEnvIpc(deps = {}) {
     trackChild(child)
     let out = ''
     let errTail = ''
-    if (child.stdout && typeof child.stdout.on === 'function') child.stdout.on('data', (d) => { out = (out + String(d)).slice(-4000) })
-    if (child.stderr && typeof child.stderr.on === 'function') child.stderr.on('data', (d) => { errTail = (errTail + String(d)).slice(-1500) })
+    const outDec = new StringDecoder('utf8')
+    const errDec = new StringDecoder('utf8')
+    if (child.stdout && typeof child.stdout.on === 'function') {
+      child.stdout.on('data', (d) => { try { out = (out + outDec.write(Buffer.isBuffer(d) ? d : Buffer.from(String(d), 'utf8'))).slice(-4000) } catch {} })
+    }
+    if (child.stderr && typeof child.stderr.on === 'function') {
+      child.stderr.on('data', (d) => { try { errTail = (errTail + errDec.write(Buffer.isBuffer(d) ? d : Buffer.from(String(d), 'utf8'))).slice(-1500) } catch {} })
+    }
     const exitCode = await new Promise((resolve) => {
       child.on('close', (c) => resolve(c))
       child.on('error', () => resolve(-1))
     })
     untrackChild(child)
+    try { out += outDec.end() } catch {}
+    try { errTail += errDec.end() } catch {}
     emit({ type: 'item-log', itemId, itemName, message: '[自检] ' + (out.trim() || errTail.trim() || ('退出码 ' + exitCode)).slice(-600) })
     if (exitCode === 0 && /SELFTEST_OK/.test(out)) return { ok: true }
     return { ok: false, error: '自检失败：SenseVoice 模型加载不了（详见安装日志）' }

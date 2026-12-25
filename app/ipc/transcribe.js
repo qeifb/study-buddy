@@ -169,7 +169,7 @@ function registerTranscribeIpc(deps = {}) {
         child = exec(
           p.py,
           [p.downloadScript, '--dest', p.modelDir],
-          { timeout: 3 * 3600 * 1000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+          { timeout: 3 * 3600 * 1000, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: Object.assign({}, process.env, { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }) },
           (err, stdout, stderr) => {
             downloadProc = null
             if (err) {

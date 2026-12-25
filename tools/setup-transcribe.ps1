@@ -76,15 +76,20 @@ function Restore-ConsoleEncoding {
 #   所以只在「输出确实被重定向」时切 UTF-8，控制台场景一律不动。
 # 无论成功/失败/异常退出，都恢复编码
 trap {
-    Restore-ConsoleEncoding
+    # 先输出再恢复编码：恢复后再 Write-Host 中文会按旧代码页写出，管道里会乱码
     Write-Host ""
     Write-Host ("[异常] " + $_.Exception.Message) -ForegroundColor Red
+    Restore-ConsoleEncoding
     exit 1
 }
 $ErrorActionPreference = 'Stop'
 if ([Console]::IsOutputRedirected) {
   try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 }
+# 第107轮：子进程（pip / python / download-model.py 等）统一强制 UTF-8 输出，
+# 否则 Python 在管道重定向下默认按 GBK 写中文，被 PowerShell/Node 按 UTF-8 解码后出现「」乱码。
+$env:PYTHONIOENCODING = 'utf-8'
+$env:PYTHONUTF8 = '1'
 $ToolsDir = $PSScriptRoot
 $Pyenv     = Join-Path $ToolsDir 'pyenv'
 $PyExe     = Join-Path $Pyenv 'Scripts\python.exe'
@@ -562,10 +567,11 @@ if ($SkipModel) {
     Ok "全部完成！系统环境已就绪。"
 }
 
-# 结束前恢复控制台编码，避免调用方（.cmd）后续中文乱码
-Restore-ConsoleEncoding
 Write-Host "  下次点「课程日志」抓取时，就会自动调用它。" -ForegroundColor Green
 Write-Host ""
+
+# 结束前恢复控制台编码，避免调用方（.cmd）后续中文乱码（放在所有中文输出之后，避免最后几行按旧代码页写出导致管道乱码）
+Restore-ConsoleEncoding
 
 
 # ★ 2026-10-25 修：显式 exit 0

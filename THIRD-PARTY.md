@@ -17,7 +17,7 @@
 
 - **来源**：[photopea/Typr.js](https://github.com/photopea/Typr.js)
 - **许可**：MIT
-- **用途**：解析 TrueType 字体并取出字形轮廓路径（`glyphToPath`），用于学习通加密字体还原
+- **用途**：解析 TrueType 字体并取出字形轮廓路径（`glyphToPath`），用于网课平台加密字体还原
 - **说明**：为 `Typr.min.js` + `Typr.U.min.js` 的打包精简版，仅保留字体解析所需部分，便于扩展离线内联使用
 
 ### extension/md5-mini.js
@@ -36,7 +36,7 @@
 
 - **数据来源**：公开的字体字形映射表（<https://www.forestpolice.org/ttf/2.0/table.json>）
 - **许可**：由社区整理并公开分发，本项目仅做格式转换（JSON → 可内联的 JS 字符串）
-- **内容**：20902 条「字形轮廓 MD5（后 8 位）→ 汉字 Unicode 码位」映射，用于把学习通题面中的混淆字符确定性还原为真实汉字
+- **内容**：20902 条「字形轮廓 MD5（后 8 位）→ 汉字 Unicode 码位」映射，用于把网课平台题面中的混淆字符确定性还原为真实汉字
 
 ### extension/cand-chars.js
 
@@ -120,7 +120,7 @@
 
 ## 关于字体解码方案的说明
 
-学习通在章节测验页面内联一个 `@font-face`（字体名 `font-cxsecret`）子集字体，DOM 中的文字是「字形正确、码位错误」的乱码。扩展采用确定性还原：
+部分网课平台在章节测验页面内联一个 `@font-face` 子集字体，DOM 中的文字是「字形正确、码位错误」的乱码。扩展采用确定性还原：
 
 ```
 glyphIndex = Typr.U.codeToGlyph(font, code)
