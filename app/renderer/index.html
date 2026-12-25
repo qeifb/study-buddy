@@ -4,6 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>学伴答疑</title>
+  <!-- 署名 / 版权 -->
+  <meta name="author" content="qeifb">
+  <meta name="copyright" content="Copyright © 2026 qeifb. All rights reserved.">
+  <meta name="signature" content="SB-SIG-2026-QEIFB-4C9E7A1D">
+  <meta name="description" content="学伴答疑 · 网课助手 / 学习助手">
   <link rel="stylesheet" href="vendor/MindElixirLite.css">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -443,6 +448,7 @@
                   </div>
                 </div>
               </details>
+              <div class="settings-sign">qeifb</div>
             </div>
           </div>
           <div class="modal-foot">
@@ -772,7 +778,7 @@
       <div id="modal-setup" class="modal-mask" hidden>
         <div class="modal wide" role="dialog" aria-modal="true" aria-label="配置系统环境">
           <div class="modal-head"><span>配置系统环境</span></div>
-          <div class="modal-sub">点一次「一键配置全部」即可同时并行下载安装转写运行环境、SenseVoice 语音识别模型、下载引擎（yt-dlp + ffmpeg）（已装自动跳过）：大文件多线程分片下载，转写环境与模型、下载引擎三路并行，全部就绪后弹窗会自动收起；本地 OCR 为可选项，可在条目点官方入口。DirectML / GPU 加速开关保持独立，不在此处修改。首次配置大约 3～15 分钟（取决于网速），过程中可以最小化窗口，但不要关掉它。</div>
+          <div class="modal-sub">点一次「一键配置全部」即可同时并行下载安装转写运行环境（含 DirectML 显卡加速运行时）、SenseVoice 语音识别模型、下载引擎（yt-dlp + ffmpeg）（已装自动跳过）：大文件多线程分片下载，三路并行，全部就绪后弹窗会自动收起；本地 OCR 为可选项，可在条目点官方入口。DirectML / GPU 加速开关保持独立，不在此处修改。首次配置大约 3～15 分钟（取决于网速），过程中可以最小化窗口；关闭本窗口不会中断下载（右下角会显示后台进度条，可点击返回），也可以点「暂停」停止本次安装，已下载完成的部分会保留，之后点「继续安装」接着装。</div>
           <div class="modal-body env-modal-body">
             <div id="env-overall" class="env-overall">正在检查系统环境…</div>
             <div id="env-items" class="env-items" role="list"></div>
@@ -782,6 +788,7 @@
             <span id="setup-result" class="test-result">等待开始安装…</span>
             <span class="spacer"></span>
             <button class="btn" id="btn-env-retry-failed" type="button" hidden>重试失败项</button>
+            <button class="btn" id="btn-env-pause" type="button" hidden>暂停</button>
             <button class="btn primary" id="btn-env-setup-all" type="button">一键配置全部</button>
             <button class="icon-btn" id="btn-close-setup" type="button" aria-label="关闭" title="关闭" data-tip="关闭"><span class="ico"><i data-ico="close" data-size="16"></i></span></button>
           </div>
@@ -963,6 +970,8 @@
       <div class="cmdk-foot"><span>↑ ↓ 选择</span><span>Enter 执行</span><span>Esc 关闭</span></div>
     </div>
   </div>
+  <!-- 第108轮：后台安装转写环境时的悬浮进度条（关闭配置窗口后仍可见，点击回到配置窗口） -->
+  <button id="env-bg-pill" class="env-bg-pill" type="button" hidden></button>
   <script src="app.js"></script>
   <script src="loading-ui.js"></script>
 </body>

@@ -7,6 +7,7 @@ const { execFile } = require('node:child_process')
 const { app, BrowserWindow, screen, Tray, Menu, nativeImage, ipcMain, shell, dialog, globalShortcut } = require('electron')
 
 const paths = require('./core/paths')
+const signature = require('./core/signature')
 const settingsCore = require('./core/settings')
 const expert = require('./core/expert')
 const storeCore = require('./core/store')
@@ -544,6 +545,16 @@ function openCloseDialog() {
     }
   })()
 }
+// 应用署名/版权/数字认证标记校验（未授权副本检测）
+function verifyAppSignature() {
+  try {
+    const pkgText = fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8')
+    return signature.verifyIntegrity(JSON.parse(pkgText), pkgText)
+  } catch (err) {
+    return { ok: false, issues: ['read-failed'], brand: signature.getBrand() }
+  }
+}
+
 function createWindow() {
   if (win && !win.isDestroyed()) {
     showMainWindow()
@@ -581,6 +592,14 @@ function createWindow() {
     },
   })
   win = w
+  // 署名 / 版权 / 数字认证标记自检（防盗版去署名：标记异常时记录日志并在标题标注「未授权副本」，不阻断使用）
+  try {
+    const sig = verifyAppSignature()
+    if (!sig.ok && !w.isDestroyed()) {
+      try { w.setTitle('学伴答疑 · 未授权副本') } catch {}
+      appendAppLog('signature', `检测到署名/版权标记异常（${sig.issues.join(',')}），已标记为未授权副本`)
+    }
+  } catch {}
 
   let shownOnce = false
   const revealMainWindow = (why) => {

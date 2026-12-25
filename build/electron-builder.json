@@ -2,10 +2,19 @@
   "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
   "appId": "com.studybuddy.app",
   "productName": "StudyBuddy",
+  "copyright": "Copyright © 2026 qeifb. All rights reserved.",
   "asar": true,
   "compression": "maximum",
   "electronLanguages": ["zh-CN", "en-US"],
   "afterPack": "./build-hooks/after-pack.cjs",
+  "electronFuses": {
+    "runAsNode": false,
+    "enableCookieEncryption": true,
+    "enableNodeOptionsEnvironmentVariable": false,
+    "enableNodeCliInspectArguments": false,
+    "onlyLoadAppFromAsar": true,
+    "enableEmbeddedAsarIntegrityValidation": true
+  },
   "directories": {
     "output": "../dist",
     "buildResources": "../build"
@@ -89,6 +98,7 @@
     "icon": "assets/app.ico"
   },
   "nsis": {
+    "language": "2052",
     "oneClick": false,
     "allowToChangeInstallationDirectory": true,
     "perMachine": false,

@@ -13583,20 +13583,27 @@
     mask.hidden = false
     syncPanelBodyClasses()
     uiEnterMask(mask)
-    try { bindEnvEvents(); void refreshEnvPanel() } catch {}
+    try { bindEnvEvents(); void refreshEnvPanel(); refreshEnvBgPill() } catch {}
   }
 
   function closeSetupModal() {
     envClearAutoClose()
     const wasRunning = Boolean(_envUi.running)
     const mask = document.getElementById('modal-setup')
-    if (mask && !mask.hidden) uiLeaveMask(mask, () => { mask.hidden = true; syncPanelBodyClasses() })
-    else syncPanelBodyClasses()
-    // 第106轮：关闭配置窗口不会中断后台下载——给一条轻提示，避免用户以为下载停了
+    if (mask && !mask.hidden) uiLeaveMask(mask, () => { mask.hidden = true; syncPanelBodyClasses(); refreshEnvBgPill() })
+    else { syncPanelBodyClasses(); refreshEnvBgPill() }
+    // 第106/108轮：关闭配置窗口不会中断后台下载——轻提示 + 右下角常驻悬浮进度条（点击可返回）
     if (wasRunning) {
       try {
-        if (typeof toast === 'function') toast('转写环境正在后台下载，可随时回到「设置 → 其他设置 → 安装 / 修复转写环境」查看进度', { kind: 'info' })
+        if (typeof toast === 'function') {
+          toast('转写环境正在后台下载，可点右下角进度条随时查看进度', {
+            kind: 'info',
+            ms: 6000,
+            action: { label: '查看进度', onClick: () => { try { openSetupModal() } catch {} } },
+          })
+        }
       } catch {}
+      try { refreshEnvBgPill() } catch {}
     }
   }
 
@@ -13776,6 +13783,8 @@
     bound: false,
     status: null,
     running: false,
+    pausing: false,
+    paused: false,
     activeId: '',
     failed: [],
     rows: {},
@@ -13832,8 +13841,42 @@
     box.scrollTop = box.scrollHeight
   }
 
+  // 第108轮：后台安装转写环境的悬浮进度条。模态窗关闭但安装仍在跑时显示在右下角（始终可见，可点击回到配置窗）。
+  function envInstallingSnapshot() {
+    const items = (_envUi.status && _envUi.status.items) || []
+    const parts = []
+    for (const it of items) {
+      const r = _envUi.rows[it.id]
+      if (r && r.state === 'installing') parts.push(`${it.name} ${Math.round(Number(r.pct) || 0)}%`)
+    }
+    return parts
+  }
+
+  function refreshEnvBgPill() {
+    const pill = document.getElementById('env-bg-pill')
+    if (!pill) return
+    const mask = document.getElementById('modal-setup')
+    const modalOpen = Boolean(mask && !mask.hidden)
+    if (!_envUi.running || modalOpen) { pill.hidden = true; return }
+    const parts = envInstallingSnapshot()
+    const text = parts.length
+      ? `后台正在配置系统环境：${parts.join(' · ')}（点击查看）`
+      : '后台正在配置系统环境，点击查看进度'
+    pill.innerHTML = ''
+    const dot = document.createElement('span')
+    dot.className = 'env-bg-dot'
+    const txt = document.createElement('span')
+    txt.className = 'env-bg-text'
+    txt.textContent = text
+    pill.appendChild(dot)
+    pill.appendChild(txt)
+    pill.title = text
+    pill.hidden = false
+  }
+
   function envBadgeOf(item, rowState) {
     if (rowState === 'installing') return { cls: 'installing', text: '安装中' }
+    if (rowState === 'paused') return { cls: 'optional', text: '已暂停' }
     if (rowState === 'failed') return { cls: 'bad', text: '失败' }
     if (rowState === 'skipped') return { cls: 'ok', text: '已安装（跳过）' }
     if (item.installed) return { cls: 'ok', text: '已安装' }
@@ -13929,7 +13972,7 @@
         const showBar = state === 'installing'
         const err = r.error || ''
         const busy = _envUi.running || state === 'installing'
-        const btnText = state === 'installing' ? '安装中…' : (state === 'failed' ? '重试' : (item.installed ? '重新安装' : '安装'))
+        const btnText = state === 'installing' ? '安装中…' : (state === 'failed' ? '重试' : (state === 'paused' ? '继续' : (item.installed ? '重新安装' : '安装')))
         const btn = item.installable
           ? `<button class="btn sm env-item-btn" type="button" data-id="${envEsc(item.id)}" ${busy ? 'disabled' : ''}>${btnText}</button>`
           : ''
@@ -13962,6 +14005,9 @@
       if (_envUi.running) {
         btnAll.textContent = '正在配置系统环境…'
         btnAll.dataset.mode = 'install'
+      } else if (_envUi.paused && !ready) {
+        btnAll.textContent = '继续安装'
+        btnAll.dataset.mode = 'install'
       } else if (ready) {
         btnAll.textContent = '重新检测'
         btnAll.dataset.mode = 'recheck'
@@ -13970,12 +14016,19 @@
         btnAll.dataset.mode = 'install'
       }
     }
+    const btnPause = document.getElementById('btn-env-pause')
+    if (btnPause) {
+      btnPause.hidden = !_envUi.running
+      btnPause.disabled = !_envUi.running || _envUi.pausing
+      btnPause.textContent = _envUi.pausing ? '正在暂停…' : '暂停'
+    }
     const btnRetry = document.getElementById('btn-env-retry-failed')
     if (btnRetry) {
       btnRetry.hidden = _envUi.running || !_envUi.failed.length
       btnRetry.disabled = _envUi.running
       btnRetry.textContent = _envUi.failed.length ? `重试失败项（${_envUi.failed.length}）` : '重试失败项'
     }
+    refreshEnvBgPill()
   }
 
   async function refreshEnvPanel(opts) {
@@ -14005,6 +14058,8 @@
     if (type === 'all-start') {
       envClearAutoClose()
       _envUi.running = true
+      _envUi.pausing = false
+      _envUi.paused = false
       _envUi.failed = []
       _envUi.rows = {}
       _envUi.lastLog = {}
@@ -14034,26 +14089,25 @@
     if (type === 'item-progress') {
       const id = String(ev.itemId || _envUi.activeId || '')
       const pct = Number(ev.pct)
+      let dup = false
       if (id) {
-        const r = _envUi.rows[id] || { state: 'installing' }
-        r.state = 'installing'
+        const prev = _envUi.rows[id] || {}
+        const r = Object.assign({}, prev, { state: 'installing' })
         if (Number.isFinite(pct)) r.pct = Math.max(0, Math.min(100, pct))
         if (ev.message) r.msg = ev.message
+        // 同一项同一进度同一文案的重复事件（模型进度会双发）直接跳过，避免无谓重绘
+        dup = prev.state === 'installing' && Number(prev.pct) === Number(r.pct) && prev.msg === r.msg
         _envUi.rows[id] = r
       }
+      if (dup) return
       const name = ev.itemName || (id && _envUi.status && (_envUi.status.items || []).find((x) => x.id === id) || {}).name || ''
       const pctTxt = Number.isFinite(pct) ? ` ${Math.round(pct)}%` : ''
       const idx = Number(ev.index) || _envUi.curIndex || ''
       const tot = Number(ev.total) || _envUi.curTotal || ''
       const line = envParallelLine() || `正在安装 ${idx}/${tot} · ${name}${pctTxt}`
+      // 第108轮：进度事件只刷新进度条/状态行，不再逐 1% 往「安装日志」里追加文本
       envSetResult('testing', line)
       renderEnvOverall(line)
-      // 进度日志节流：同一项同一百分比不重复刷屏
-      const key = id + ':' + Math.round(Number.isFinite(pct) ? pct : -1) + ':' + (ev.message || '')
-      if (id && _envUi.lastLog[id] !== key) {
-        _envUi.lastLog[id] = key
-        if (ev.message) envAppendLog(ev.message)
-      }
       renderEnvItems()
       return
     }
@@ -14075,6 +14129,13 @@
     if (type === 'item-failed') {
       const id = String(ev.itemId || '')
       const err = String(ev.error || '安装失败')
+      // 第108轮：用户点了「暂停」→ 因取消而中断的项显示为「已暂停」，不记成失败
+      if (_envUi.pausing) {
+        const prev = _envUi.rows[id] || {}
+        _envUi.rows[id] = Object.assign({}, prev, { state: 'paused', pct: Number(prev.pct) || Number(ev.pct) || 0, error: '', msg: '已暂停（已完成的部分保留）' })
+        renderEnvItems()
+        return
+      }
       _envUi.rows[id] = { state: 'failed', pct: Number(ev.pct) || 0, error: err, msg: '' }
       if (!_envUi.failed.some((f) => f.id === id)) _envUi.failed.push({ id, name: ev.itemName || id, error: err })
       envAppendLog(ev.message || `失败：${ev.itemName || ''}（${err}）`)
@@ -14088,8 +14149,34 @@
       return
     }
     if (type === 'all-done') {
+      const wasPausing = _envUi.pausing
       _envUi.running = false
+      _envUi.pausing = false
       _envUi.activeId = ''
+      if (wasPausing) {
+        // 第108轮：暂停收尾——保留已完成项，被中断项标为「已暂停」，主按钮变「继续安装」
+        _envUi.paused = true
+        _envUi.failed = []
+        for (const s of (Array.isArray(ev.succeeded) ? ev.succeeded : [])) {
+          _envUi.rows[s.id] = { state: 'done', pct: 100, msg: '安装完成' }
+        }
+        for (const s of (Array.isArray(ev.skipped) ? ev.skipped : [])) {
+          _envUi.rows[s.id] = { state: 'skipped', pct: 100, msg: '已安装，跳过（不重复下载）' }
+        }
+        for (const f of (Array.isArray(ev.failed) ? ev.failed : [])) {
+          const prev = _envUi.rows[f.id] || {}
+          _envUi.rows[f.id] = Object.assign({}, prev, { state: 'paused', error: '', msg: '已暂停（已完成的部分保留）' })
+        }
+        envClearAutoClose()
+        const pmsg = '已暂停：已完成的组件与已下载分片会保留，点击「继续安装」接着装剩余部分'
+        envSetResult('testing', pmsg)
+        renderEnvOverall(pmsg)
+        envAppendLog('== 安装已暂停 ==')
+        renderEnvItems()
+        try { void refreshEnvPanel({ keepOverall: true }) } catch {}
+        return
+      }
+      _envUi.paused = false
       const failed = Array.isArray(ev.failed) ? ev.failed : []
       _envUi.failed = failed
       for (const s of (Array.isArray(ev.succeeded) ? ev.succeeded : [])) {
@@ -14117,8 +14204,17 @@
     }
     if (type === 'all-failed') {
       envClearAutoClose()
+      const wasPausing = _envUi.pausing
       _envUi.running = false
+      _envUi.pausing = false
       _envUi.activeId = ''
+      if (wasPausing) {
+        _envUi.paused = true
+        envSetResult('testing', '已暂停：已完成的组件会保留，点击「继续安装」接着装剩余部分')
+        renderEnvOverall('已暂停：已完成的组件会保留，点击「继续安装」接着装剩余部分')
+        renderEnvItems()
+        return
+      }
       envSetResult('bad', '配置系统环境失败：' + String(ev.error || ev.message || '未知错误'))
       envAppendLog('[error] ' + String(ev.error || ev.message || '未知错误'))
       renderEnvItems()
@@ -14156,6 +14252,25 @@
     })
     const btnRetry = document.getElementById('btn-env-retry-failed')
     if (btnRetry) btnRetry.addEventListener('click', () => { void runEnvSetupAll() })
+    // 第108轮：暂停按钮（停止本次安装，保留已完成项与模型已下分片；之后主按钮变「继续安装」）
+    const btnPause = document.getElementById('btn-env-pause')
+    if (btnPause) btnPause.addEventListener('click', () => { void pauseEnvInstall() })
+    // 第108轮：后台进度悬浮条，点击回到配置窗口
+    const pill = document.getElementById('env-bg-pill')
+    if (pill) pill.addEventListener('click', () => { try { openSetupModal() } catch {} })
+  }
+
+  async function pauseEnvInstall() {
+    if (!_envUi.running || _envUi.pausing) return
+    _envUi.pausing = true
+    envClearAutoClose()
+    const pmsg = '正在暂停…已完成的文件会保留'
+    envSetResult('testing', pmsg)
+    renderEnvOverall(pmsg)
+    renderEnvItems()
+    try {
+      if (api && api.env && typeof api.env.cancel === 'function') await api.env.cancel()
+    } catch {}
   }
 
   async function runEnvSetupAll() {
@@ -14169,6 +14284,8 @@
     }
     await refreshEnvPanel({ keepOverall: true })
     _envUi.running = true
+    _envUi.pausing = false
+    _envUi.paused = false
     _envUi.failed = []
     _envUi.rows = {}
     _envUi.lastLog = {}
@@ -14188,9 +14305,19 @@
     } catch (err) {
       thrown = err
     }
+    const wasPausing = _envUi.pausing
     _envUi.running = false
+    _envUi.pausing = false
     _envUi.activeId = ''
-    if (thrown) {
+    if (wasPausing) {
+      // 第108轮：暂停收尾（all-done 事件已把行状态标为已暂停；这里只覆盖结果文案，避免被「失败」覆盖）
+      _envUi.paused = true
+      _envUi.failed = []
+      const pmsg = '已暂停：已完成的组件与已下载分片会保留，点击「继续安装」接着装剩余部分'
+      envSetResult('testing', pmsg)
+      renderEnvOverall(pmsg)
+      envClearAutoClose()
+    } else if (thrown) {
       const msg = thrown && thrown.message ? thrown.message : String(thrown)
       envSetResult('bad', '配置失败：' + msg)
       envAppendLog('[error] ' + msg)
@@ -14202,6 +14329,7 @@
       const okN = Array.isArray(r.succeeded) ? r.succeeded.length : 0
       const skipN = Array.isArray(r.skipped) ? r.skipped.length : 0
       if (r.ok) {
+        _envUi.paused = false
         envNotifyReady(okN, skipN)
       } else if (failed.length) {
         envClearAutoClose()
@@ -14212,7 +14340,7 @@
         envAppendLog('[error] ' + r.error)
       }
     }
-    await refreshEnvPanel()
+    await refreshEnvPanel({ keepOverall: wasPausing })
     renderEnvItems()
     // 第103轮（§3）：后台刷新转写状态，不阻塞弹窗关闭与后续交互
     try { void checkTranscribe() } catch {}
@@ -14230,6 +14358,8 @@
     bindEnvEvents()
     openSetupModal()
     _envUi.running = true
+    _envUi.pausing = false
+    _envUi.paused = false
     _envUi.activeId = key
     const meta = ((_envUi.status && _envUi.status.items) || []).find((x) => x.id === key)
     const name = meta ? meta.name : key
@@ -14246,7 +14376,9 @@
     } catch (err) {
       r = { ok: false, error: String((err && err.message) || err) }
     }
+    const wasPausing = _envUi.pausing
     _envUi.running = false
+    _envUi.pausing = false
     _envUi.activeId = ''
     const res = r && r.result ? r.result : r
     if (res && res.ok) {
@@ -14254,6 +14386,15 @@
       _envUi.failed = _envUi.failed.filter((f) => f.id !== key)
       envSetResult('ok', `${name} 安装完成`)
       if (typeof toast === 'function') toast(`${name} 安装完成`, { kind: 'ok' })
+    } else if (wasPausing) {
+      _envUi.paused = true
+      _envUi.failed = []
+      const prev = _envUi.rows[key] || {}
+      _envUi.rows[key] = Object.assign({}, prev, { state: 'paused', pct: Number(prev.pct) || 0, error: '', msg: '已暂停（已完成的部分保留）' })
+      const pmsg = '已暂停：已完成的文件会保留，点击「继续安装」接着装'
+      envSetResult('testing', pmsg)
+      renderEnvOverall(pmsg)
+      envAppendLog('== 安装已暂停 ==')
     } else {
       const errTxt = String((res && res.error) || (r && r.error) || '安装失败')
       _envUi.rows[key] = { state: 'failed', pct: Number((res && res.pct) || 0), error: errTxt, msg: '' }
@@ -14265,7 +14406,7 @@
       _envUi.status = { ok: true, items: r.items, summary: r.summary }
       _envStatusCache = _envUi.status
     }
-    await refreshEnvPanel()
+    await refreshEnvPanel({ keepOverall: wasPausing })
     renderEnvItems()
     try { await checkTranscribe() } catch {}
     setTimeout(() => { try { void checkGpuStatus(true) } catch {} }, 400)

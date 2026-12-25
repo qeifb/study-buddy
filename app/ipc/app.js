@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { checkOpenPath } = require('../core/safe-open')
 const paths = require('../core/paths')
+const signature = require('../core/signature')
 
 function errorText(err) {
   return String(err && err.message ? err.message : err)
@@ -97,19 +98,33 @@ function registerAppIpc(deps) {
     }
   }
 
-  ipcMain.handle('app:info', () => ({
-    version: app.getVersion(),
-    productName: '学伴答疑',
-    edition: 'contest',
-    port,
-    platform: process.platform,
-    electron: process.versions.electron,
-    // T09 / 047 B04-4：契约目录字段（NOTES_DIR === MEDIA_LOGS_DIR === LOG_DIR = data/log）
-    dataDir: paths.getDataDir(),
-    notesDir: paths.getLogsDir(),
-    logsDir: paths.getLogsDir(),
-    mediaLogsDir: paths.getLogsDir(),
-  }))
+  ipcMain.handle('app:info', () => {
+    // 署名与数字认证信息：同时校验应用包元数据是否被篡改
+    let sig = { ok: false, issues: ['read-failed'] }
+    try {
+      const pkgText = fs.readFileSync(path.join(paths.APP_DIR, 'package.json'), 'utf8')
+      sig = signature.verifyIntegrity(JSON.parse(pkgText), pkgText)
+    } catch {}
+    return {
+      version: app.getVersion(),
+      productName: '学伴答疑',
+      edition: 'contest',
+      port,
+      platform: process.platform,
+      electron: process.versions.electron,
+      // T09 / 047 B04-4：契约目录字段（NOTES_DIR === MEDIA_LOGS_DIR === LOG_DIR = data/log）
+      dataDir: paths.getDataDir(),
+      notesDir: paths.getLogsDir(),
+      logsDir: paths.getLogsDir(),
+      mediaLogsDir: paths.getLogsDir(),
+      // 署名 / 版权 / 数字认证标记
+      author: signature.AUTHOR,
+      copyright: signature.COPYRIGHT,
+      signature: signature.SIGNATURE,
+      signatureOk: Boolean(sig && sig.ok),
+      signatureIssues: sig && Array.isArray(sig.issues) ? sig.issues : [],
+    }
+  })
 
   // 047 §2.1 #2：可见窗口/屏幕工作区完整形状（渲染层 autoCollapseBySize 读 bounds + screenWork.w/h）
   ipcMain.handle('app:windowState', () => {

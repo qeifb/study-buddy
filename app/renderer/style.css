@@ -1666,6 +1666,54 @@ button > svg,
   color: var(--err);
 }
 
+/* 署名（不起眼位置：其他设置最底部，低调小字） */
+.settings-sign {
+  margin: 18px 0 2px;
+  padding: 0 2px;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: .3px;
+  color: var(--text-faint);
+  opacity: .55;
+  text-align: right;
+  user-select: none;
+}
+
+/* 第108轮：后台安装转写环境悬浮进度条（关闭配置窗口后显示，点击回到配置窗口） */
+.env-bg-pill {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 12000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, calc(100vw - 36px));
+  padding: 10px 15px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line-strong));
+  background: var(--s2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .45);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: border-color .15s ease, transform .15s ease;
+}
+.env-bg-pill[hidden] { display: none !important; }
+.env-bg-pill:hover { border-color: var(--accent); transform: translateY(-1px); }
+.env-bg-pill .env-bg-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.env-bg-pill .env-bg-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* ---------- 输入框 / 下拉 / 表单件（§1.3.6） ---------- */
 
 .field {

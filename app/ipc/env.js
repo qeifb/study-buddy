@@ -255,7 +255,7 @@ function registerEnvIpc(deps = {}) {
     untrackChild(child)
     outR.flush()
     errR.flush()
-    return { ok: code === 0, error: code === 0 ? '' : `安装脚本退出码 ${code}` }
+    return { ok: code === 0, error: code === 0 ? '' : (cancelFlag ? '已取消' : `安装脚本退出码 ${code}`) }
   }
 
   async function installModel(p, emit, onPct) {
@@ -290,7 +290,7 @@ function registerEnvIpc(deps = {}) {
     untrackChild(child)
     outR.flush()
     errR.flush()
-    return { ok: code === 0, error: code === 0 ? '' : `模型下载脚本退出码 ${code}` }
+    return { ok: code === 0, error: code === 0 ? '' : (cancelFlag ? '已取消' : `模型下载脚本退出码 ${code}`) }
   }
 
   // 打包安装版：内置的只是脚本（*.py / *.ps1）与少量 vendor/knf、vendor/sp；大体积 exe/pyenv/模型不随包。
@@ -537,6 +537,7 @@ function registerEnvIpc(deps = {}) {
     outR.flush()
     errR.flush()
     if (code !== 0) {
+      if (cancelFlag) return { ok: false, error: '已取消' }
       const why = (errTail.split(/\r?\n/).filter((x) => x.trim()).slice(-2).join(' ') || ('退出码 ' + code)).slice(0, 200)
       return { ok: false, error: '本地 OCR 安装失败（pip 退出码 ' + code + '）：' + why }
     }
@@ -582,6 +583,8 @@ function registerEnvIpc(deps = {}) {
       return true
     } catch (e) {
       if (!cancelFlag) emit({ type: 'item-log', message: `下载异常：${String((e && e.message) || e)}` })
+      // 暂停/取消或异常中断时清掉未完成的临时文件
+      try { fs.rmSync(tmp, { force: true }) } catch {}
       return false
     } finally { doneAbort(ctl) }
   }
@@ -867,6 +870,8 @@ function registerEnvIpc(deps = {}) {
         } catch (e) {
           r = { ok: false, error: String((e && e.message) || e) }
         }
+        // 第108轮：暂停（env:cancel）导致的非成功结果统一归为「已取消」，供界面显示为已暂停而非失败
+        if (cancelFlag && r && !r.ok) r = Object.assign({}, r, { error: '已取消' })
         let ok = false
         let error = ''
         try {
