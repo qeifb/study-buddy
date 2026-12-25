@@ -4264,12 +4264,12 @@
   // 聊天里直接说「生成一份思维导图 / 做个课件 / 写篇论文」等：第一时间走应用内学习成果功能，而不是当普通问答文本回答
   const APP_INTENT_NOUN_RE = {
     outline: /(思维导图|知识导图|脑图|导图)/,
-    summary: /(课程总结|学习总结|复习总结|一页纸总结)/,
-    advice: /(学习建议)/,
+    summary: /(课程总结|学习总结|复习总结|一页纸总结|复习卡)/,
+    advice: /(学习建议|复习建议)/,
     courseware: /(教学课件|课件)/,
     slides: /(演示文稿|幻灯片|ppt)/i,
-    research: /(研究报告|学术研究)/,
-    paper: /(论文初稿|论文写作|写一篇论文|论文稿)/,
+    research: /(研究报告|学术研究|调研报告)/,
+    paper: /(论文初稿|论文写作|论文稿|论文)/,
   }
   function detectAppIntentFromText(text) {
     const raw = String(text || '').trim()
@@ -4827,7 +4827,321 @@
     if (state.activeId === ownerId) { renderThread(); try { scrollToBottom(true) } catch {} }
   }
 
+  /* ---------- 第112轮：聊天里的学习指令改为真正调用「学习工具」同源功能 ---------- */
+  // 之前聊天自动意图/学习指令走的是另一套「学习成果」artifact 模块（modules:generate），与直接打开学习工具页面
+  // （复盘三视图 outline/summary/advice:build，专家 expert:run）产物结构与文件名标题都不同；现统一改为调用同一套功能：
+  // 打开学习工具对应页签、填入同一素材/主题并执行同一生成函数，聊天里只记录「已调用学习工具」结果卡。
+  const LEARNING_TOOL_ROUTES = {
+    outline: { kind: 'review', view: 'map', name: '知识导图' },
+    summary: { kind: 'review', view: 'summary', name: '课程总结' },
+    advice: { kind: 'review', view: 'advice', name: '学习建议' },
+    courseware: { kind: 'expert', expertId: 'courseware', name: '教学课件' },
+    slides: { kind: 'expert', expertId: 'slides', name: '演示文稿' },
+    research: { kind: 'expert', expertId: 'research', name: '学术研究' },
+    paper: { kind: 'expert', expertId: 'paper', name: '论文写作' },
+  }
+
+  function learningToolRoute(intent) {
+    const key = String(intent && (intent.module || intent.id) || '').trim()
+    return LEARNING_TOOL_ROUTES[key] || null
+  }
+
+  function intentTopicFromText(text, intent) {
+    let s = String(text || '').trim()
+    if (!s) return ''
+    s = s.replace(/https?:\/\/\S+/gi, ' ')
+    const words = [intent && intent.label, ...(intent && Array.isArray(intent.aliases) ? intent.aliases : []), '思维导图', '知识导图', '教学课件', '演示文稿', '学术研究', '论文写作', '研究报告', '学习建议', '课程总结', 'PPTX', 'PPT', '幻灯片', '课件', '论文', '导图', '总结', '建议']
+      .filter(Boolean).map(String).sort((a, b) => b.length - a.length)
+    for (const w of words) s = s.split(w).join(' ')
+    const fillers = ['请', '麻烦', '帮我', '给我', '替我', '为我', '我要', '我想要', '想要', '需要', '生成', '制作', '整理', '梳理', '创建', '输出', '关于', '有关', '针对', '基于', '根据', '这个', '视频', '课程', '内容', '一份', '一个', '一张', '一篇', '做', '画', '写', '来', '弄', '此', '这', '该', '份', '个', '张', '篇']
+      .sort((a, b) => b.length - a.length)
+    for (const f of fillers) s = s.split(f).join(' ')
+    s = s.replace(/^[的地得\s]+|[的地得\s]+$/g, '')
+    s = s.replace(/[，。,.、：:；;！!？?《》<>「」『』"'“”]/g, ' ').replace(/\s+/g, ' ').trim()
+    if (s.length < 2) return ''
+    return s.slice(0, 60)
+  }
+
+  async function sourceFileFromSourceId(sourceId) {
+    try {
+      if (!sourceId) return ''
+      const id = String(sourceId)
+      if (id.startsWith('book:')) return id
+      const r = api && api.sources && typeof api.sources.list === 'function' ? await api.sources.list({}) : null
+      const list = r && r.ok !== false && Array.isArray(r.sources) ? r.sources : []
+      const s = list.find((x) => x && String(x.id) === id)
+      if (!s) return ''
+      if (s.kind === 'book') return 'book:' + String(s.key || String(s.id || '').replace(/^book:/, ''))
+      if (s.kind === 'log' || s.kind === 'media') {
+        const f = String(s.file || '')
+        if (/^[A-Za-z]:[\\/]/.test(f) || f.startsWith('\\\\')) return f
+        const base = f.replace(/\\/g, '/').split('/').pop() || ''
+        if (!base) return ''
+        let logsDir = ''
+        try { const info = await api.info(); logsDir = String((info && info.logsDir) || '') } catch {}
+        if (logsDir) return logsDir.replace(/[\\/]+$/, '') + '\\' + base
+      }
+    } catch {}
+    return ''
+  }
+
+  async function projectChatSourceFile(ownerId, kind) {
+    try {
+      if (!ownerId || !api || !api.chats || typeof api.chats.get !== 'function') return ''
+      const full = await api.chats.get({ id: ownerId })
+      const chat = full && (full.chat || full)
+      const projectId = chat && chat.projectId ? String(chat.projectId) : ''
+      if (!projectId) return ''
+      const pr = api.projects && typeof api.projects.list === 'function' ? await api.projects.list({ includeArchived: true }) : null
+      const proj = pr && pr.ok && Array.isArray(pr.projects) ? pr.projects.find((p) => p && p.id === projectId) : null
+      const ids = proj && Array.isArray(proj.sources) ? proj.sources : []
+      for (const sid of ids) {
+        const f = await sourceFileFromSourceId(sid)
+        if (!f) continue
+        if (f.startsWith('book:')) { if (kind === 'expert') return f; continue }
+        return f
+      }
+    } catch {}
+    return ''
+  }
+
+  async function latestChatLogFile(kind) {
+    // 优先本地转写/视频日志（media：用户刚导入/录制的视频，按 mtime 新→旧）；没有再退回课程日志
+    try {
+      if (api && api.media && typeof api.media.list === 'function') {
+        const m = await api.media.list()
+        const medias = m && Array.isArray(m.logs) ? m.logs.filter((x) => x && x.file) : []
+        if (medias.length) return String(medias[0].file)
+      }
+    } catch {}
+    try {
+      if (api && api.logs && typeof api.logs.list === 'function') {
+        const r = await api.logs.list()
+        const logs = r && Array.isArray(r.logs) ? r.logs : []
+        const l = logs.find((x) => x && x.file)
+        if (l) return String(l.file)
+      }
+    } catch {}
+    return ''
+  }
+
+  async function newestLogFileByTitle(title) {
+    const t = String(title || '').trim()
+    const pick = (arr) => {
+      const list = Array.isArray(arr) ? arr.filter((x) => x && x.file) : []
+      if (!list.length) return ''
+      if (!t) return String(list[0].file)
+      const hit = list.find((x) => { const s = String(x.title || ''); return s && (s === t || s.includes(t) || t.includes(s)) })
+      return String((hit || list[0]).file)
+    }
+    try {
+      if (api && api.media && typeof api.media.list === 'function') {
+        const m = await api.media.list()
+        const f = pick(m && m.logs)
+        if (f) return f
+      }
+    } catch {}
+    try {
+      if (api && api.logs && typeof api.logs.list === 'function') {
+        const r = await api.logs.list()
+        return pick(r && r.logs)
+      }
+    } catch {}
+    return ''
+  }
+
+  async function resolveChatIntentSource(ownerId, text, route) {
+    const courseSel = document.getElementById('course-select')
+    const picked = courseSel && courseSel.value ? String(courseSel.value).trim() : ''
+    if (picked) {
+      if (picked.startsWith('book:') && route.kind === 'review') {
+        return { ok: false, error: '知识导图 / 课程总结 / 学习建议 需要课程记录或本地转写，请改选一门课程' }
+      }
+      return { ok: true, value: picked }
+    }
+    const url = extractUrlFromText(text)
+    if (url) {
+      const choice = await showComposerFlow(`识别到视频网址。先用现有网址转写生成课程记录，再生成「${route.name}」。`, [
+        { id: 'transcribe', label: '转成文字并生成', primary: true },
+        { id: 'existing', label: '使用已有资料' },
+        { id: 'cancel', label: '取消' },
+      ])
+      if (!choice || choice === 'cancel') return { ok: false, canceled: true }
+      if (choice === 'transcribe') {
+        toast('正在把视频网址转成文字…', { kind: 'ok' })
+        const tr = await waitUrlTranscribe(url)
+        if (!tr || !tr.ok) return { ok: false, error: (tr && tr.error) || '网址转写失败' }
+        const res = tr.result || {}
+        let f = String(res.file || res.path || '')
+        if (!f) f = await newestLogFileByTitle(res.title || '')
+        if (!f) return { ok: false, error: '转写已完成，但没有找到新生成的课程记录' }
+        return { ok: true, value: f }
+      }
+    }
+    const projFile = await projectChatSourceFile(ownerId, route.kind)
+    if (projFile) return { ok: true, value: projFile }
+    const latest = await latestChatLogFile(route.kind)
+    return { ok: true, value: latest || '' }
+  }
+
+  async function openLearningToolShell() {
+    if (!isModalOpen('modal-expert')) openDrawerModal('modal-expert')
+    cancelExpertCloseAnimation()
+    initExpertShellOnce()
+    if (typeof resetArchiveSelection === 'function') resetArchiveSelection()
+  }
+
+  function ensureSelectOption(sel, value, label) {
+    if (!sel || !value) return
+    if (!Array.from(sel.options || []).some((o) => o.value === value)) {
+      const o = document.createElement('option')
+      o.value = value
+      o.textContent = label || String(value).replace(/\\/g, '/').split('/').pop() || value
+      sel.appendChild(o)
+    }
+    sel.value = value
+  }
+
+  async function openReviewToolResultFromChat(view, sourceFile) {
+    const v = view === 'summary' || view === 'advice' ? view : 'map'
+    await openLearningToolShell()
+    await fillOutlineSources()
+    if (sourceFile) ensureSelectOption(document.getElementById('outline-select'), sourceFile)
+    await switchExpertSection(v, { animate: false, force: true })
+    await restoreAllReviewViews()
+  }
+
+  async function runReviewToolFromChat(view, sourceFile) {
+    const v = view === 'summary' || view === 'advice' ? view : 'map'
+    await openLearningToolShell()
+    await fillOutlineSources()
+    ensureSelectOption(document.getElementById('outline-select'), sourceFile)
+    await switchExpertSection(v, { animate: false, force: true })
+    const r = v === 'map' ? await buildOutline(false) : await runReviewView(v, false)
+    if (!r || r.ok === false) {
+      const code = (r && (r.error || r.message)) || 'failed'
+      return { ok: false, error: String(code), message: outlineErrText(code) }
+    }
+    let title = ''
+    if (v === 'map') title = String((_outlineData && _outlineData.title) || '知识导图')
+    else if (v === 'summary') title = String((r && (r.headline || r.title)) || '课程总结')
+    else title = String((r && (r.levelWhy || r.title)) || '学习建议')
+    return { ok: true, view: v, title, sourceFile }
+  }
+
+  async function runExpertToolFromChat(expertId, opts) {
+    const o = opts && typeof opts === 'object' ? opts : {}
+    await openLearningToolShell()
+    if (api && api.expert && typeof api.expert.list === 'function' && !expertState._loadedFromApi) {
+      try {
+        const r = await api.expert.list()
+        if (r && r.ok && Array.isArray(r.experts) && r.experts.length) {
+          expertState.experts = r.experts.map(normalizeExpertFormatDef)
+          expertState._loadedFromApi = true
+          renderExpertPick()
+        }
+      } catch {}
+    }
+    const def = findExpertDef(expertId)
+    if (!def) return { ok: false, error: 'unknown-expert', message: '未知的学习工具' }
+    await switchExpertSection(String(def.id), { animate: false, force: true })
+    const srcSel = document.getElementById('expert-source-select')
+    if (srcSel && o.sourceFile) {
+      for (let i = 0; i < 20 && srcSel.childNodes.length <= 1; i++) await new Promise((r) => setTimeout(r, 100))
+      ensureSelectOption(srcSel, o.sourceFile)
+    }
+    if (o.topic) {
+      const topicInput = document.querySelector('#expert-form [data-field-key="topic"]')
+      if (topicInput) topicInput.value = String(o.topic)
+    }
+    const data = await runExpertTask()
+    if (!data || data.ok === false) {
+      const code = (data && (data.error || data.message)) || 'failed'
+      const hintText = String((document.getElementById('expert-hint') || {}).textContent || '').trim()
+      const message = data && data.message ? String(data.message) : (hintText || (code === 'failed' ? '未能开始生成：请检查主题或素材' : expertErrText(code)))
+      return { ok: false, error: String(code), message, data }
+    }
+    return {
+      ok: true,
+      expertId: String(def.id),
+      title: String(data.title || o.topic || def.name || ''),
+      path: String(data.path || ''),
+      format: String(data.format || data.kind || ''),
+      pages: Number(data.pages) || 0,
+      data,
+    }
+  }
+
   async function sendIntentMessage(ownerId, text, intent) {
+    const input = document.getElementById('input')
+    const route = learningToolRoute(intent)
+    if (!route) return await sendIntentMessageLegacy(ownerId, text, intent)
+    if (genLock.busy) { toast(genLockRejectText(), { kind: 'warn' }); return false }
+    const src = await resolveChatIntentSource(ownerId, text, route)
+    if (!src.ok) {
+      if (!src.canceled && src.error) toast(src.error, { kind: 'warn' })
+      return false
+    }
+    const sourceFile = String(src.value || '')
+    const topic = route.kind === 'expert' ? intentTopicFromText(text, intent) : ''
+    if (route.kind === 'review' && !sourceFile) {
+      toast('还没有可用的课程记录：请先导入视频或录制课程，或在输入框选择课程记录', { kind: 'warn' })
+      return false
+    }
+    if (route.kind === 'expert' && !sourceFile && !topic) {
+      toast('请先在输入框选择课程记录，或在指令里写明主题', { kind: 'warn' })
+      return false
+    }
+    // 写入用户消息并清理输入区（与普通发送一致）
+    const userMsg = { role: 'user', content: text || ('生成：' + route.name), at: Date.now(), intentLabel: route.name }
+    if (state.activeId === ownerId) {
+      if (input) input.value = ''
+      state.intent = null
+      try { renderComposerIntents() } catch {}
+      clearImage()
+      state.drafts.delete(ownerId)
+      autoGrow()
+    }
+    try { await api.chats.append({ id: ownerId, message: userMsg }) } catch {}
+    if (state.activeId === ownerId) {
+      state.messages.push(userMsg)
+      renderThread()
+      try { scrollToBottom(true) } catch {}
+    }
+    try { await refreshChats() } catch {}
+    if (state.activeId === ownerId) updateTopTitle()
+    // 真正调用学习工具同源功能（与直接进入对应页面点生成一致）
+    let result = null
+    try {
+      result = route.kind === 'review'
+        ? await runReviewToolFromChat(route.view, sourceFile)
+        : await runExpertToolFromChat(route.expertId, { sourceFile, topic })
+    } catch (err) {
+      result = { ok: false, error: String(err && err.message ? err.message : err) }
+    }
+    const now = Date.now()
+    const cardMsg = result && result.ok
+      ? {
+          role: 'assistant', kind: 'learning-tool-result', content: '', at: now + 1,
+          toolKind: route.kind, toolName: route.name, view: route.view || '', expertId: route.expertId || '',
+          sourceFile, title: result.title || route.name, path: result.path || '', format: result.format || '', pages: result.pages || 0,
+        }
+      : {
+          role: 'assistant', kind: 'learning-tool-error', content: '', at: now + 1,
+          toolKind: route.kind, toolName: route.name, error: (result && (result.message || result.error)) || '生成失败',
+        }
+    try { await api.chats.append({ id: ownerId, message: cardMsg }) } catch {}
+    if (state.activeId === ownerId) {
+      state.messages.push(cardMsg)
+      renderThread()
+      try { scrollToBottom(true) } catch {}
+    }
+    try { await refreshChats() } catch {}
+    if (!result || !result.ok) toast('学习工具生成失败：' + cardMsg.error, { kind: 'warn' })
+    return Boolean(result && result.ok)
+  }
+
+  async function sendIntentMessageLegacy(ownerId, text, intent) {
     const input = document.getElementById('input')
     const courseSel = document.getElementById('course-select')
     const courseVal = (courseSel && courseSel.value) || ''
@@ -4942,6 +5256,60 @@
     if (state.activeId === ownerId) updateTopTitle()
     void runIntentGeneration(ownerId, cardMsg, { projectId, module: intent.module, title, sourceIds, intentLabel: intent.label })
     return true
+  }
+
+  function renderLearningToolCard(msg) {
+    const isErr = msg.kind === 'learning-tool-error'
+    const card = el('div', 'gen-card gen-card-learning-tool' + (isErr ? ' gen-card-learning-tool-error' : ''))
+    if (isErr) {
+      card.appendChild(el('div', 'gen-card-title', `学习工具生成失败${msg.toolName ? ' · ' + msg.toolName : ''}`))
+      card.appendChild(el('div', 'gen-card-sub', String(msg.error || '未知原因')))
+      return card
+    }
+    if (msg.toolKind === 'expert') {
+      card.appendChild(el('div', 'gen-card-title', `已调用学习工具 · ${msg.toolName || ''}：《${String(msg.title || msg.toolName || '学习成果')}》`))
+      const meta = [msg.format ? String(msg.format).toUpperCase() : '', msg.pages ? `${msg.pages} 页` : '', msg.path ? '已保存到本机导出目录' : ''].filter(Boolean).join(' · ')
+      if (meta) card.appendChild(el('div', 'gen-card-sub', meta))
+      const acts = el('div', 'gen-card-actions')
+      if (msg.path) {
+        const open = el('button', 'btn primary', '打开文件'); open.type = 'button'
+        open.addEventListener('click', async () => {
+          try {
+            const r = await api.shell.openPath(msg.path)
+            if (r && r.ok === false) toast((r && (r.message || r.error)) || '打开失败', { kind: 'warn' })
+          } catch (e) { toast(String(e && e.message ? e.message : e), { kind: 'warn' }) }
+        })
+        acts.appendChild(open)
+        if (/^html?$/i.test(String(msg.format || ''))) {
+          const pv = el('button', 'btn', '预览'); pv.type = 'button'
+          pv.addEventListener('click', async () => {
+            try {
+              const r = await api.expert.preview({ path: msg.path })
+              if (r && r.ok === false) toast(expertErrText(r.error), { kind: 'warn' })
+            } catch (e) { toast(String(e && e.message ? e.message : e), { kind: 'warn' }) }
+          })
+          acts.appendChild(pv)
+        }
+        const rev = el('button', 'btn', '在文件夹中显示'); rev.type = 'button'
+        rev.addEventListener('click', async () => {
+          try {
+            const r = await api.shell.showItem(msg.path)
+            if (r && r.ok === false) toast((r && (r.message || r.error)) || '无法定位文件', { kind: 'warn' })
+          } catch (e) { toast(String(e && e.message ? e.message : e), { kind: 'warn' }) }
+        })
+        acts.appendChild(rev)
+      }
+      card.appendChild(acts)
+      return card
+    }
+    card.appendChild(el('div', 'gen-card-title', `已调用学习工具 · ${msg.toolName || ''}：《${String(msg.title || msg.toolName || '学习成果')}》`))
+    card.appendChild(el('div', 'gen-card-sub', `已按「学习工具 → ${msg.toolName || ''}」同一功能生成，结果已在学习工具页面打开。`))
+    const acts = el('div', 'gen-card-actions')
+    const open = el('button', 'btn primary', '查看结果'); open.type = 'button'
+    open.addEventListener('click', () => { void openReviewToolResultFromChat(msg.view || 'map', msg.sourceFile || '') })
+    acts.appendChild(open)
+    card.appendChild(acts)
+    return card
   }
 
   function renderArtifactCard(msg) {
@@ -6051,8 +6419,8 @@
       wrap.appendChild(renderMediaSteps(msg))
       return wrap
     }
-    if (['artifact-pending', 'artifact-result', 'artifact-error'].includes(msg.kind)) {
-      wrap.appendChild(renderArtifactCard(msg))
+    if (['artifact-pending', 'artifact-result', 'artifact-error', 'learning-tool-result', 'learning-tool-error'].includes(msg.kind)) {
+      wrap.appendChild(msg.kind.startsWith('learning-tool-') ? renderLearningToolCard(msg) : renderArtifactCard(msg))
       return wrap
     }
 
@@ -7188,6 +7556,34 @@
   const expertActiveRun = {
     runId: '', token: 0, taskId: '', owner: '', expertId: '', startedAt: 0, lastEventAt: 0,
     timer: 0, done: false, result: null, eventResult: null, lastStage: '',
+    elapsedTimer: 0, stageBase: '',
+  }
+
+  // 第112轮：阶段文案与「已等待 N 秒」统一渲染（前端 1s 定时刷新，后续 streaming 阶段事件只改基础文案，不再把计时器冲掉）
+  function renderExpertStageText(baseText, waitedMs) {
+    const stageEl = document.getElementById('expert-stage')
+    if (!stageEl) return
+    const base = String(baseText === undefined || baseText === null ? '' : baseText)
+    if (!base) return
+    const waited = Number.isFinite(Number(waitedMs))
+      ? Math.max(0, Number(waitedMs))
+      : (expertActiveRun.startedAt ? Math.max(0, Date.now() - expertActiveRun.startedAt) : 0)
+    stageEl.textContent = base + (waited >= 5000 ? `（已等待 ${Math.round(waited / 1000)} 秒）` : '')
+  }
+
+  function stopExpertElapsedTimer() {
+    if (expertActiveRun.elapsedTimer) {
+      try { clearInterval(expertActiveRun.elapsedTimer) } catch {}
+      expertActiveRun.elapsedTimer = 0
+    }
+  }
+
+  function startExpertElapsedTimer() {
+    stopExpertElapsedTimer()
+    expertActiveRun.elapsedTimer = setInterval(() => {
+      if (!expertActiveRun.runId || expertActiveRun.done) return
+      renderExpertStageText(expertActiveRun.stageBase || '正在处理…')
+    }, 1000)
   }
 
   function expertDiag(text) {
@@ -7198,6 +7594,8 @@
 
   function resetExpertRunUi() {
     expertState.runId = null
+    stopExpertElapsedTimer()
+    expertActiveRun.stageBase = ''
     setExpertGlobalBusy(false)
     const stopBtn = document.getElementById('btn-expert-stop')
     if (stopBtn) { stopBtn.hidden = true; stopBtn.disabled = false }
@@ -9284,7 +9682,10 @@
         const baseText = (lastStage === 'streaming' && !(expertActiveRun.lastStageText && /模型正在/.test(expertActiveRun.lastStageText)))
           ? '正在生成正文…'
           : (expertActiveRun.lastStageText || expertStageText(lastStage) || '模型正在构思…')
-        if (stageEl && baseText) stageEl.textContent = baseText + (waited >= 5000 ? `（已等待 ${Math.round(waited / 1000)} 秒）` : '')
+        if (baseText) {
+          expertActiveRun.stageBase = baseText
+          renderExpertStageText(baseText, waited)
+        }
         const p = expertStageProgress('heartbeat', d)
         if (p != null) setExpertProgress(p)
         return
@@ -9295,7 +9696,11 @@
         if (stageText) expertActiveRun.lastStageText = stageText
         expertDiag(`stage runId=${runId} stage=${d.stage} chars=${d.chars || 0}`)
       }
-      if (stageEl && stageText) stageEl.textContent = stageText
+      // streaming 事件每 300ms 会重复到达：只更新基础阶段文案，由 renderExpertStageText 按 run.startedAt 续上「已等待 N 秒」，避免计时器被冲掉后闪烁
+      if (stageText) {
+        expertActiveRun.stageBase = stageText
+        renderExpertStageText(stageText)
+      }
       const p = expertStageProgress(d.stage, d)
       if (p != null) setExpertProgress(p)
       return
@@ -9751,6 +10156,7 @@
     expertActiveRun.eventResult = null
     expertActiveRun.lastStage = ''
     expertActiveRun.lastStageText = ''
+    expertActiveRun.stageBase = '正在准备…'
     expertState.runId = runId
     setExpertGlobalBusy(true, x.name)
     const stopBtn = document.getElementById('btn-expert-stop')
@@ -9766,7 +10172,8 @@
     const outBox = document.getElementById('expert-out')
     if (checksBox) checksBox.textContent = ''
     if (outBox) outBox.textContent = ''
-    if (stage) stage.textContent = '正在准备…'
+    if (stage) renderExpertStageText('正在准备…', 0)
+    startExpertElapsedTimer()
     if (wrap) { wrap.hidden = false; wrap.dataset.pct = '0' }
     if (fill) { fill.style.transition = 'width 480ms cubic-bezier(.22,.61,.36,1)'; fill.style.width = '0%' }
     if (pctEl) pctEl.textContent = '0%'
@@ -9788,6 +10195,7 @@
       ? { ...r, expertId: r.expertId || x.id, expertName: r.expertName || x.name }
       : { ok: false, error: 'no-response', expertId: x.id, expertName: x.name }
     finalizeExpertRun(runId, data, 'invoke')
+    return data
   }
   window.runExpertTask = runExpertTask
 
@@ -9796,6 +10204,8 @@
     if (!id) return
     const stage = document.getElementById('expert-stage')
     const stopBtn = document.getElementById('btn-expert-stop')
+    stopExpertElapsedTimer()
+    expertActiveRun.stageBase = '正在取消…'
     if (stage) stage.textContent = '正在取消…'
     if (stopBtn) stopBtn.disabled = true
     expertDiag(`cancel request runId=${id}`)
@@ -11534,16 +11944,6 @@
     exportImage: (opts) => exportOutlineImage(opts),
   }
 
-  function secChip(sec) {
-    const n = Number(sec)
-    if (sec === null || sec === undefined || sec === '' || !Number.isFinite(n) || n < 0) return null
-    const btn = el('button', 'rv-sec ts-btn', fmtSec(n))
-    btn.type = 'button'
-    btn.dataset.sec = String(n)
-    btn.title = `点击跳转到 ${fmtSec(n)}`
-    return btn
-  }
-
   function renderSummary(r) {
     const pane = document.getElementById('summary-pane')
     if (!pane) return
@@ -11564,30 +11964,22 @@
     }
     sec('知识框架', r.outline, (it) => {
       const row = el('div', 'rv-item')
-      const chip = secChip(it && it.sec)
-      if (chip) row.appendChild(chip)
       row.appendChild(el('span', 'rv-text', String((it && (it.text || it.label)) || '')))
       return row
     })
     sec('核心概念', r.concepts, (it) => {
       const row = el('div', 'rv-item')
-      const chip = secChip(it && it.sec)
-      if (chip) row.appendChild(chip)
       row.appendChild(el('strong', 'rv-term', String((it && it.name) || '')))
       row.appendChild(el('span', 'rv-text', '　' + String((it && it.what) || '')))
       return row
     })
     sec('老师强调', r.emphasis, (it) => {
       const row = el('div', 'rv-item')
-      const chip = secChip(it && it.sec)
-      if (chip) row.appendChild(chip)
       row.appendChild(el('span', 'rv-text', String((it && it.text) || '')))
       return row
     })
     sec('易错点', r.pitfalls, (it) => {
       const row = el('div', 'rv-item')
-      const chip = secChip(it && it.sec)
-      if (chip) row.appendChild(chip)
       row.appendChild(el('span', 'rv-text', String((it && it.text) || '')))
       return row
     })
@@ -11615,8 +12007,6 @@
     sec('易错点 / 易混淆', r.weakSpots, (it) => {
       const row = el('div', 'rv-item col')
       const top = el('div', 'rv-item')
-      const chip = secChip(it && it.sec)
-      if (chip) top.appendChild(chip)
       top.appendChild(el('strong', 'rv-term', String((it && it.point) || '')))
       row.appendChild(top)
       if (it && it.fix) row.appendChild(el('div', 'rv-fix', '怎么区分：' + String(it.fix)))
@@ -11625,8 +12015,6 @@
     sec('复习路线', r.reviewPath, (it) => {
       const row = el('div', 'rv-item col')
       const top = el('div', 'rv-item')
-      const chip = secChip(it && it.sec)
-      if (chip) top.appendChild(chip)
       top.appendChild(el('strong', 'rv-term', String((it && it.label) || '')))
       row.appendChild(top)
       if (it && it.why) row.appendChild(el('div', 'rv-fix', String(it.why)))
@@ -11637,8 +12025,6 @@
       const card = el('div', 'adv-quiz-item')
       const q = el('div', 'adv-quiz-q')
       q.appendChild(el('span', 'adv-quiz-no', `Q${(Number(idx) || 0) + 1}`))
-      const chip = secChip(it && it.sec)
-      if (chip) q.appendChild(chip)
       q.appendChild(el('span', 'adv-quiz-text', String((it && it.question) || '')))
       card.appendChild(q)
       const ans = el('div', 'adv-quiz-a', String((it && it.answer) || ''))
@@ -15193,11 +15579,18 @@
           const cid = payload && typeof payload === 'object' ? String(payload.chatId || '') : ''
           await refreshChats()
           const active = state.activeId
+          if (!active) {
+            // 应用停在「新对话」空页时，扩展答疑自动新建/写回的会话直接打开，答疑记录立刻可见
+            const input = document.getElementById('input')
+            const typing = Boolean(input && input.value && input.value.trim())
+            if (cid && !typing) { await openChat(cid); return }
+            if (cid) toast('收到网页端新消息')
+            return
+          }
           if (cid && cid !== active) {
             toast('收到网页端新消息')
             return
           }
-          if (!active) return
           if (!state.chats.some((c) => c.id === active)) return
           const streaming = !!(_streamLock && _streamLock.ownerId === active)
           if (streaming) {
@@ -15633,11 +16026,21 @@
     openNewProjectForm()
   }
 
+  const COMPOSER_GUIDE_DISMISS_KEY = 'sb.composerGuideDismissed'
   let _composerGuideShown = false
+  function composerGuideDismissed() {
+    try { return localStorage.getItem(COMPOSER_GUIDE_DISMISS_KEY) === '1' } catch { return false }
+  }
+  function dismissComposerGuide() {
+    _composerGuideShown = true
+    try { localStorage.setItem(COMPOSER_GUIDE_DISMISS_KEY, '1') } catch {}
+    const box = document.getElementById('composer-guide')
+    if (box) { box.hidden = true; box.textContent = '' }
+  }
   function showComposerGuide() {
     const box = document.getElementById('composer-guide')
     if (!box) return
-    if (_composerGuideShown) return
+    if (_composerGuideShown || composerGuideDismissed()) return
     const courseSel = document.getElementById('course-select')
     const hasCourse = Boolean(courseSel && courseSel.value)
     const activeChat = (Array.isArray(state.chats) ? state.chats : []).find((c) => c.id === state.activeId)
@@ -15648,10 +16051,10 @@
     box.appendChild(el('span', 'composer-guide-text', '可添加到某学习项目 / 新建项目：AI 会优先使用项目资料；不强制，直接提问也可以。'))
     const newBtn = el('button', 'btn link', '新建项目')
     newBtn.type = 'button'
-    newBtn.addEventListener('click', () => { box.hidden = true; openNewProjectEntry() })
+    newBtn.addEventListener('click', () => { dismissComposerGuide(); openNewProjectEntry() })
     const okBtn = el('button', 'btn link', '知道了')
     okBtn.type = 'button'
-    okBtn.addEventListener('click', () => { box.hidden = true })
+    okBtn.addEventListener('click', () => { dismissComposerGuide() })
     box.append(newBtn, okBtn)
     box.hidden = false
   }

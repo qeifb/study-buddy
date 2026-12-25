@@ -15,7 +15,7 @@ function fetchTitleFromEngine(core, url, log) {
     const exe = core && core.YTDLP_EXE
     if (!exe) return resolve('')
     try {
-      execFile(exe, ['--no-warnings', '--no-playlist', '--get-title', String(url)], { timeout: 12000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } }, (err, stdout) => {
+      execFile(exe, ['--no-warnings', '--no-playlist', '--encoding', 'utf-8', '--get-title', String(url)], { timeout: 12000, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } }, (err, stdout) => {
         if (err) {
           try { if (typeof log === 'function') log(`取标题失败 ${String((err && err.message) || err).slice(0, 120)}`) } catch {}
           return resolve('')

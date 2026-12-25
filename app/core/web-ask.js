@@ -530,6 +530,7 @@ async function runWebAskPluginFallback(input, deps) {
 
 function createWebAskHandler(deps) {
   const baseDeps = deps && typeof deps === 'object' ? deps : {}
+  let lastAutoChatId = ''
   return async function webAskHandler(question, metaInput) {
     const d = baseDeps
     const meta = metaInput && typeof metaInput === 'object' ? { ...metaInput } : {}
@@ -552,7 +553,7 @@ function createWebAskHandler(deps) {
     })
     const getActiveChat = typeof d.getActiveChat === 'function' ? d.getActiveChat : () => (d.activeChatId || '')
     meta.chatId = meta.chatId || getActiveChat()
-    const webChatId = trimStr(meta.chatId)
+    let webChatId = trimStr(meta.chatId)
     const q = String(question === undefined || question === null ? '' : question)
     const pageText = String(meta.pageText === undefined || meta.pageText === null ? '' : meta.pageText)
     const pageTitle = String(meta.pageTitle === undefined || meta.pageTitle === null ? '' : meta.pageTitle)
@@ -783,13 +784,34 @@ function createWebAskHandler(deps) {
     }
 
     // 写回会话（在所有 reply 加工之后）
-    if (webChatId) {
-      try {
-        const store = d.store || require('./store').store
+    // 第112轮：应用里还没有打开/创建任何会话时（例如刚启动停在「新对话」空页），自动新建一个会话写回，
+    // 避免扩展端答疑只在网页面板里出现、应用内「还没有对话」完全看不到记录。
+    try {
+      const store = d.store || require('./store').store
+      let targetChatId = webChatId
+      if (targetChatId && store && typeof store.getChat === 'function') {
+        try { if (!store.getChat(targetChatId)) targetChatId = '' } catch { targetChatId = '' }
+      }
+      if (!targetChatId && lastAutoChatId && store && typeof store.getChat === 'function') {
+        try { if (store.getChat(lastAutoChatId)) targetChatId = lastAutoChatId } catch {}
+      }
+      if (!targetChatId && store && typeof store.createChat === 'function') {
+        try {
+          const created = store.createChat({ title: '网页答疑' })
+          targetChatId = created && created.id ? String(created.id) : ''
+          if (targetChatId) {
+            lastAutoChatId = targetChatId
+            log(`[web-ask] 应用内没有当前会话，已自动新建会话 ${targetChatId} 写回答疑`)
+          }
+        } catch (e) {
+          log(`[web-ask] 自动新建会话失败：${String(e && e.message ? e.message : e)}`)
+        }
+      }
+      if (targetChatId) {
         const now = Date.now()
         if (store && typeof store.appendMessage === 'function') {
           store.appendMessage({
-            id: webChatId,
+            id: targetChatId,
             message: {
               role: 'user',
               content: String(q || '（截图提问）'),
@@ -800,7 +822,7 @@ function createWebAskHandler(deps) {
             },
           })
           store.appendMessage({
-            id: webChatId,
+            id: targetChatId,
             message: {
               role: 'assistant',
               content: String(reply || ''),
@@ -809,13 +831,13 @@ function createWebAskHandler(deps) {
             },
           })
         }
-        if (typeof d.sendExternalAppend === 'function') d.sendExternalAppend(webChatId)
+        if (typeof d.sendExternalAppend === 'function') d.sendExternalAppend(targetChatId)
         else if (d.win && d.win.webContents && typeof d.win.webContents.send === 'function') {
-          d.win.webContents.send('chats:externalAppend', { chatId: webChatId })
+          d.win.webContents.send('chats:externalAppend', { chatId: targetChatId })
         }
-      } catch (e) {
-        log(`[web-ask] 写回会话失败：${String(e && e.message ? e.message : e)}`)
       }
+    } catch (e) {
+      log(`[web-ask] 写回会话失败：${String(e && e.message ? e.message : e)}`)
     }
 
     return {

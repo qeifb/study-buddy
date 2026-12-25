@@ -712,7 +712,7 @@ async function buildSummary(payload, deps) {
       if (!parsed) return { ok: false, error: 'parse-failed' }
     }
 
-    const out = ctxMod.normalizeSummary(parsed, { real: ctx.real, meta: ctx.meta, creative })
+    const out = ctxMod.normalizeSummary(parsed, { meta: ctx.meta, creative })
     if (!out.ok) {
       log('summary', '有效内容为 0，判定失败')
       return { ok: false, error: 'parse-failed' }
@@ -723,7 +723,7 @@ async function buildSummary(payload, deps) {
   }, log)
 }
 
-// §3.7：学习建议生成（解析失败重试一次；区分 sec-mismatch / empty-content）
+// §3.7：学习建议生成（解析失败重试一次；内容为空判定 empty-content）
 async function buildAdvice(payload, deps) {
   const d = deps && typeof deps === 'object' ? deps : {}
   const ctxMod = getContext(d)
@@ -795,12 +795,9 @@ async function buildAdvice(payload, deps) {
       if (!parsed) return { ok: false, error: 'parse-failed' }
     }
 
-    const out = ctxMod.normalizeAdvice(parsed, { real: ctx.real, meta: ctx.meta })
+    const out = ctxMod.normalizeAdvice(parsed, { meta: ctx.meta })
     if (!out.ok) {
-      const secs = out.modelSecs || {}
-      const modelSecLine = [...(secs.weak || []), ...(secs.path || []), ...(secs.quiz || [])].join(',')
-      log('advice', `sec 诊断｜模型给 ${modelSecLine}｜原文真实点前8 ${(out.realSample || []).join(',')}`)
-      log('advice', `有效内容为 0，判定失败｜模型原始条数 ${JSON.stringify(out.rawCounts || {})}｜被出处校验丢弃 ${out.dropped || 0} 条`)
+      log('advice', `有效内容为 0，判定失败｜模型原始条数 ${JSON.stringify(out.rawCounts || {})}｜丢弃 ${out.dropped || 0} 条`)
       return { ok: false, error: out.error }
     }
     writeCache('advice', cacheTarget, out, log)
@@ -844,9 +841,9 @@ async function regenerateQuiz(payload, deps) {
 
     const parsed = ctxMod.extractJson(raw)
     if (!parsed || !Array.isArray(parsed.quiz)) return { ok: false, error: 'parse-failed' }
-    const out = ctxMod.normalizeQuiz(parsed, { real: ctx.real, count: n })
+    const out = ctxMod.normalizeQuiz(parsed, { count: n })
     if (!out.ok) return { ok: false, error: 'parse-failed' }
-    log('advice', `重新出题 ${out.quiz.length} 道（丢弃 ${out.dropped} 条无出处）`)
+    log('advice', `重新出题 ${out.quiz.length} 道（丢弃 ${out.dropped} 条无效）`)
     return { ok: true, quiz: out.quiz, dropped: out.dropped }
   }, log)
 }

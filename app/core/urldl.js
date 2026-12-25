@@ -10,7 +10,14 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
+const { StringDecoder } = require('node:string_decoder')
 const paths = require('./paths')
+
+// 第112轮：yt-dlp / python 子进程统一 UTF-8 输出（Windows 管道默认按 GBK 编码，Node 按 UTF-8 解码会出现「」乱码）；
+// 同时按字节流用 StringDecoder 解码，避免多字节中文正好跨 chunk 被截断成替换字符。
+function childEnv(extra) {
+  return Object.assign({}, process.env, { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }, extra && typeof extra === 'object' ? extra : {})
+}
 
 function toolsDir() {
   const cands = [
@@ -153,11 +160,12 @@ function probeAvDurations(audioFile, videoFile) {
       resolve({ audioDuration, videoDuration, audioStreams, videoStreams })
     }
     if (!fs.existsSync(script) || !fs.existsSync(py)) return done('{}')
-    const cp = spawn(py, [script, audioFile, videoFile], { windowsHide: true })
+    const cp = spawn(py, [script, audioFile, videoFile], { windowsHide: true, env: childEnv() })
     let out = ''
-    cp.stdout.on('data', (d) => { out += String(d) })
+    const outDec = new StringDecoder('utf8')
+    cp.stdout.on('data', (d) => { out += outDec.write(d) })
     cp.on('error', () => done('{}'))
-    cp.on('close', () => done(out))
+    cp.on('close', () => { out += outDec.end(); done(out) })
   })
 }
 
@@ -196,18 +204,19 @@ function downloadVideoTrack(url, dir, opts) {
     const ytdlp = path.join(tools, 'yt-dlp.exe')
     if (!fs.existsSync(ytdlp)) return resolve({ ok: false, error: 'engine-missing' })
     const outTpl = path.join(dir, 'video.%(ext)s')
-    const args = ['-f', 'bv[height<=720]/bv', '--no-playlist', '--no-warnings', '--no-check-certificates', '--newline', ...YTDLP_FAST_ARGS, '--ffmpeg-location', tools, '-o', outTpl]
+    const args = ['-f', 'bv[height<=720]/bv', '--no-playlist', '--no-warnings', '--no-check-certificates', '--newline', '--encoding', 'utf-8', ...YTDLP_FAST_ARGS, '--ffmpeg-location', tools, '-o', outTpl]
     if (isBilibiliUrl(url)) args.push('--referer', 'https://www.bilibili.com/')
     args.push(String(url))
-    const cp = spawn(ytdlp, args, { windowsHide: true })
+    const cp = spawn(ytdlp, args, { windowsHide: true, env: childEnv() })
     let err = ''
+    const errDec = new StringDecoder('utf8')
     let canceled = false
     const onAbort = () => { canceled = true; try { cp.kill() } catch {} }
     if (opts.signal) {
       if (opts.signal.aborted) onAbort()
       else opts.signal.addEventListener('abort', onAbort, { once: true })
     }
-    cp.stderr.on('data', (d) => { err = (err + String(d)).slice(-2000) })
+    cp.stderr.on('data', (d) => { err = (err + errDec.write(d)).slice(-2000) })
     cp.on('error', (e) => resolve({ ok: false, error: String((e && e.message) || e) }))
     cp.on('close', (code) => {
       if (canceled || (opts.signal && opts.signal.aborted)) return resolve({ ok: false, canceled: true, error: 'canceled' })
@@ -254,7 +263,7 @@ function downloadWithYtdlp(url, opts = {}) {
     const titleFile = path.join(dir, 'title.txt')
     const fmtSel = wantVideo ? 'bv*[height<=720]+ba/b[height<=720]/b' : 'ba/b'
     const args = [
-      '--no-playlist', '--no-warnings', '--no-check-certificates',
+      '--no-playlist', '--no-warnings', '--no-check-certificates', '--encoding', 'utf-8',
       '--newline', '--no-simulate', ...YTDLP_FAST_ARGS, '--ffmpeg-location', tools,
       '--print-to-file', 'after_move:%(title)s', titleFile,
       '-f', fmtSel,
@@ -269,9 +278,11 @@ function downloadWithYtdlp(url, opts = {}) {
     if (opts._cookieRetry || opts.cookiesFromBrowser) args.push('--cookies-from-browser', String(opts.cookiesFromBrowser || 'edge'))
     args.push(String(url))
     stage('download', '准备下载：' + String(url).slice(0, 120))
-    const cp = spawn(ytdlp, args, { windowsHide: true })
+    const cp = spawn(ytdlp, args, { windowsHide: true, env: childEnv() })
     let stdoutBuf = ''
     let stderrTail = ''
+    const outDec = new StringDecoder('utf8')
+    const errDec = new StringDecoder('utf8')
     let lastPct = -1
     let canceled = false
     const onAbort = () => { canceled = true; try { cp.kill() } catch {} }
@@ -280,7 +291,7 @@ function downloadWithYtdlp(url, opts = {}) {
       else opts.signal.addEventListener('abort', onAbort, { once: true })
     }
     cp.stdout.on('data', (d) => {
-      stdoutBuf += String(d)
+      stdoutBuf += outDec.write(d)
       const lines = stdoutBuf.split(/\r?\n/)
       stdoutBuf = lines.pop() || ''
       for (const l of lines) {
@@ -291,7 +302,7 @@ function downloadWithYtdlp(url, opts = {}) {
         } else if (/^\[/.test(l)) stage('download', l.trim().slice(0, 160))
       }
     })
-    cp.stderr.on('data', (d) => { stderrTail = (stderrTail + String(d)).slice(-3000) })
+    cp.stderr.on('data', (d) => { stderrTail = (stderrTail + errDec.write(d)).slice(-3000) })
     cp.on('error', (e) => { cleanup(dir); resolve({ ok: false, error: 'download-failed', detail: String((e && e.message) || e) }) })
     cp.on('close', async (code) => {
       if (canceled) { cleanup(dir); return resolve({ ok: false, canceled: true, error: 'canceled', detail: '用户取消' }) }
@@ -469,13 +480,15 @@ function ffprobeMedia(file) {
     const ffprobe = path.join(toolsDir(), 'ffprobe.exe')
     if (!fs.existsSync(ffprobe)) return resolve({ ok: false, missing: true })
     try {
-      const cp = spawn(ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', file], { windowsHide: true })
+      const cp = spawn(ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', file], { windowsHide: true, env: childEnv() })
       let out = ''
-      cp.stdout.on('data', (d) => { out += String(d) })
+      const outDec = new StringDecoder('utf8')
+      cp.stdout.on('data', (d) => { out += outDec.write(d) })
       cp.on('error', () => resolve({ ok: false }))
       cp.on('close', (code) => {
         if (code !== 0) return resolve({ ok: false })
         try {
+          out += outDec.end()
           const j = JSON.parse(out || '{}')
           const dur = Number(j && j.format && j.format.duration) || 0
           const streams = Array.isArray(j && j.streams) ? j.streams : []

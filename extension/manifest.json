@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "学伴答疑 · 网页助手",
-  "version": "1.16.3",
+  "version": "1.16.4",
   "description": "学伴答疑配套扩展：向本机学伴答疑提问当前网页内容，支持截图提问、整页长图、网页视频嗅探下载转写；学习通课程支持时间戳跳转、专注续播与加密字体还原。",
   "permissions": ["storage", "tabs", "activeTab", "scripting", "alarms", "webNavigation", "downloads", "debugger"],
   "host_permissions": ["<all_urls>", "http://127.0.0.1/*", "http://localhost/*"],

@@ -76,7 +76,7 @@ const ERR_TEXT = Object.freeze({
 const REVIEW_VIEWS = Object.freeze(['map', 'summary', 'advice'])
 const REVIEW_VIEW_HINTS = Object.freeze({
   map: '按「主题 → 要点」重组，要点带时间戳，点击跳转视频对应时刻',
-  summary: '一页纸复习卡：主旨 / 框架 / 概念 / 强调 / 易错，每条都能点回原文',
+  summary: '一页纸复习卡：主旨 / 框架 / 概念 / 强调 / 易错',
   advice: '诊断式建议：难度、易错点、复习顺序、自测题，不同于总结',
 })
 const REVIEW_BUILD_LABELS = Object.freeze({ map: '生成导图', summary: '生成总结', advice: '生成建议' })

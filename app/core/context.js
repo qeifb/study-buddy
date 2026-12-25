@@ -446,12 +446,12 @@ function buildSummaryPrompt(opts) {
     '',
     '要求：',
     '1. headline：通读整篇后为整份材料拟一个总标题，20~40 字，要具体。必须概括全篇主旨，不能只复述开头几句；不要写「本节课介绍了……」这种空话，也不要照抄文件名。示例：OPPO 影像产品经理访谈：拍人战略、硬件取舍与大师模式的工程演进。',
-    `2. outline：${c.sumLo}~${c.sumHi} 条知识框架主干，每条不超过 30 字，必须带时间戳（sec）；按内容实际结构划分，长视频里的多个独立话题要分别成条。`,
-    '3. concepts：2~6 个核心概念/术语；name 是术语本身，what 是「老师怎么解释它的」（不超过 40 字），带时间戳（sec）。',
-    '4. emphasis：1~4 条老师明确强调或反复说的观点（每条不超过 36 字），带时间戳（sec）。',
+    `2. outline：${c.sumLo}~${c.sumHi} 条知识框架主干，每条不超过 30 字；按内容实际结构划分，长视频里的多个独立话题要分别成条。`,
+    '3. concepts：2~6 个核心概念/术语；name 是术语本身，what 是「老师怎么解释它的」（不超过 40 字）。',
+    '4. emphasis：1~4 条老师明确强调或反复说的观点（每条不超过 36 字）。',
     '5. pitfalls：0~3 条容易混淆/记错的地方（每条不超过 40 字）；真的没有就给空数组，不要硬凑。',
     '   优先从四类里找 pitfalls：①概念混淆（形近/近义但结论不同）②适用条件误用（公式/方法的前提被忽略）③数量级与单位（换算、正负号、百分比口径）④步骤顺序（前后颠倒就错）。写清「为什么会错」，不要只写「易混淆」三个字。',
-    '6. 所有时间戳必须是原文真实存在的 [mm:ss]，不要编造；找不到出处的条目直接不要写。',
+    '6. 内容必须来自转写稿，不要编造；找不到依据的条目直接不要写。不要在内容里写 [mm:ss] 等时间戳，也不要输出 sec 字段。',
     '7. 内容质量判据（逐条自问）：headline 单独发给一个没上过课的同学，他能不能知道这节课在讲什么？不能就重写。outline 每条主干连起来读，是不是一条通顺的复习线索？如果只是并列话题清单，说明缺少递进，重排。',
     '',
     '【必须遵守的硬性约束】',
@@ -460,7 +460,7 @@ function buildSummaryPrompt(opts) {
     '× 你的回复第一个字符必须是 {，最后一个字符必须是 }。',
     '',
     '最小正确样例：',
-    '{"headline":"…","outline":[{"text":"…","sec":0}],"concepts":[{"name":"…","what":"…","sec":0}],"emphasis":[{"text":"…","sec":0}],"pitfalls":[]}',
+    '{"headline":"…","outline":[{"text":"…"}],"concepts":[{"name":"…","what":"…"}],"emphasis":[{"text":"…"}],"pitfalls":[{"text":"…"}]}',
     '现在直接输出这个 JSON，不要有任何前言：',
   ].join('\n')
 }
@@ -473,11 +473,11 @@ function buildAdvicePrompt() {
     '',
     '要求：',
     '1. level：easy / medium / hard 三档之一；levelWhy 用一句话说明判断依据（不超过 40 字）。',
-    '2. weakSpots：3~5 条易错点/易混淆点；point 说清「哪里容易错」（不超过 46 字），fix 说清「怎么区分/怎么记」（不超过 52 字）；必须带时间戳（sec），指向老师讲这个点的位置。',
-    '3. reviewPath：3~5 步复习路线，按推荐顺序排列；label 是这一步做什么（不超过 20 字），why 是为什么要这么做（不超过 40 字），sec 指向对应的讲解位置。',
-    '4. quiz：2~3 道自测题；question 是问题（不超过 60 字），answer 是参考答案（不超过 60 字），sec 指向原文里能验证答案的位置。',
+    '2. weakSpots：3~5 条易错点/易混淆点；point 说清「哪里容易错」（不超过 46 字），fix 说清「怎么区分/怎么记」（不超过 52 字）。',
+    '3. reviewPath：3~5 步复习路线，按推荐顺序排列；label 是这一步做什么（不超过 20 字），why 是为什么要这么做（不超过 40 字）。',
+    '4. quiz：2~3 道自测题；question 是问题（不超过 60 字），answer 是参考答案（不超过 60 字）。',
     '5. nextStep：一句话说明学完这节应该接着做什么（不超过 36 字）。',
-    '6. 所有时间戳必须是原文真实存在的 [mm:ss]，不要编造；找不到出处的条目不要写。',
+    '6. 内容必须来自转写稿，不要编造；找不到依据的条目不要写。不要在内容里写 [mm:ss] 等时间戳，也不要输出 sec 字段。',
     '7. 【质量判据，逐条自问】',
     '   - level：判断要落到具体特征（先修知识多不多、公式推导占比、术语密度），不要只写「内容较难」。',
     '   - weakSpots：每条必须是两类之一——①概念混淆（形近/近义但结论不同）②适用条件误用（方法/公式前提被忽略）；写不出是哪一类，说明它不是易错点。',
@@ -497,7 +497,7 @@ function buildAdvicePrompt() {
     '× 你的回复第一个字符必须是 {，最后一个字符必须是 }。',
     '',
     '最小正确样例：',
-    '{"level":"medium","levelWhy":"…","weakSpots":[{"point":"…","fix":"…","sec":0}],"reviewPath":[{"label":"…","why":"…","sec":0}],"quiz":[{"question":"…","answer":"…","sec":0}],"nextStep":"…"}',
+    '{"level":"medium","levelWhy":"…","weakSpots":[{"point":"…","fix":"…"}],"reviewPath":[{"label":"…","why":"…"}],"quiz":[{"question":"…","answer":"…"}],"nextStep":"…"}',
     '现在直接输出这个 JSON，不要有任何前言：',
   ].join('\n')
 }
@@ -514,11 +514,12 @@ function buildQuizPrompt(opts) {
     '· 题目必须能**在原文里找到明确答案**，不要出主观发挥题',
     '· 尽量覆盖不同分支/不同段落，不要都挤在同一处',
     '· 题型可以有变化：是什么 / 为什么 / 怎么做的取舍',
-    '· 每题给 question（≤60 字）、answer（≤60 字，直接给结论）、\n  sec（该答案在原文中对应的秒数，必须是原文真实存在的 [mm:ss]）',
+    '· 每题给 question（≤60 字）、answer（≤60 字，直接给结论）',
+    '· 不要在题目或答案里写 [mm:ss] 等时间戳，也不要输出 sec 字段',
     '· **不要与之前出过的题重复**，换不同的角度和考点',
     '',
     '只输出 JSON：',
-    '{"quiz":[{"question":"…","answer":"…","sec":秒数}]}',
+    '{"quiz":[{"question":"…","answer":"…"}]}',
   ].join('\n')
 }
 
@@ -529,9 +530,9 @@ function buildRetryMessages(kind, body) {
   const system = '你是一个严格只输出 JSON 的数据提取器。你的输出会被程序 JSON.parse，所以不能有任何 JSON 之外的字。不要分析、不要解释、不要复述要求。第一个字符必须是 {。'
   let user
   if (k === 'summary') {
-    user = '从下面的课程转写稿里提取复习卡内容，直接输出 JSON。\n字段：headline、outline[{text,sec}]、concepts[{name,what,sec}]、emphasis[{text,sec}]、pitfalls[{text,sec}]。\noutline 至少 4 条，concepts 至少 2 个，全部必须填写真实内容。\nsec 用转写稿里真实存在的 [mm:ss] 换算成秒。\n\n课程转写稿：\n' + cutBody(body, RETRY_LOG_CHARS)
+    user = '从下面的课程转写稿里提取复习卡内容，直接输出 JSON。\n字段：headline、outline[{text}]、concepts[{name,what}]、emphasis[{text}]、pitfalls[{text}]。\noutline 至少 4 条，concepts 至少 2 个，全部必须填写真实内容。\n不要输出 sec 字段，也不要在内容里写 [mm:ss] 等时间戳。\n\n课程转写稿：\n' + cutBody(body, RETRY_LOG_CHARS)
   } else {
-    user = '从下面的课程转写稿里提取学习诊断信息，直接输出 JSON。\n字段：level(easy/medium/hard)、levelWhy、weakSpots[{point,fix,sec}]、reviewPath[{label,why,sec}]、quiz[{question,answer,sec}]、nextStep。\nweakSpots 至少 3 条，reviewPath 至少 3 条，quiz 至少 2 道，全部必须填写真实内容。\nsec 用转写稿里真实存在的 [mm:ss] 换算成秒。\n\n课程转写稿：\n' + cutBody(body, RETRY_LOG_CHARS)
+    user = '从下面的课程转写稿里提取学习诊断信息，直接输出 JSON。\n字段：level(easy/medium/hard)、levelWhy、weakSpots[{point,fix}]、reviewPath[{label,why}]、quiz[{question,answer}]、nextStep。\nweakSpots 至少 3 条，reviewPath 至少 3 条，quiz 至少 2 道，全部必须填写真实内容。\n不要输出 sec 字段，也不要在内容里写 [mm:ss] 等时间戳。\n\n课程转写稿：\n' + cutBody(body, RETRY_LOG_CHARS)
   }
   return {
     ok: true,
@@ -1078,26 +1079,20 @@ function draftOutlineByTime(input, deps) {
   }
 }
 
-// §3.6.3：通用条目挑选（先验 sec 无回退，再逐字段 clampText；到 max 立即 break）
-function pickSec(arr, max, fields, snap) {
+// §3.6.3：通用条目挑选（逐字段 clampText，任一为空丢整项；到 max 立即 break；不要求/不输出时间戳）
+function pickItems(arr, max, fields) {
   const items = []
   let dropped = 0
   const limit = Number(max) > 0 ? Math.floor(Number(max)) : 0
   if (!Array.isArray(arr) || !limit) return { items, dropped }
   const list = Array.isArray(fields) ? fields : []
-  const snapFn = typeof snap === 'function' ? snap : () => null
 
   for (const it of arr) {
     if (!it || typeof it !== 'object') {
       dropped++
       continue
     }
-    const sec = snapFn(it.sec)
-    if (sec === null || sec === undefined) {
-      dropped++
-      continue
-    }
-    const o = { sec }
+    const o = {}
     let bad = false
     for (const pair of list) {
       const key = pair && pair[0]
@@ -1121,15 +1116,13 @@ function pickSec(arr, max, fields, snap) {
 function normalizeSummary(parsed, opts) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const meta = o.meta && typeof o.meta === 'object' ? o.meta : {}
-  const real = o.real instanceof Set ? o.real : logSecondsSet(o.body !== undefined ? o.body : '')
   const p = parsed && typeof parsed === 'object' ? parsed : {}
-  const snap = makeSecSnap(real)
 
   const headline = clampText(p.headline, 80)
-  const outlinePick = pickSec(p.outline, 8, [['text', 60]], snap)
-  const conceptsPick = pickSec(p.concepts, 6, [['name', 24], ['what', 80]], snap)
-  const emphasisPick = pickSec(p.emphasis, 4, [['text', 72]], snap)
-  const pitfallsPick = pickSec(p.pitfalls, 3, [['text', 80]], snap)
+  const outlinePick = pickItems(p.outline, 8, [['text', 60]])
+  const conceptsPick = pickItems(p.concepts, 6, [['name', 24], ['what', 80]])
+  const emphasisPick = pickItems(p.emphasis, 4, [['text', 72]])
+  const pitfallsPick = pickItems(p.pitfalls, 3, [['text', 80]])
 
   const outline = outlinePick.items
   const concepts = conceptsPick.items
@@ -1168,21 +1161,14 @@ function normalizeLevel(v) {
   return raw === 'easy' || raw === 'medium' || raw === 'hard' ? raw : 'medium'
 }
 
-function secBrief(arr) {
-  if (!Array.isArray(arr)) return []
-  return arr.slice(0, 6).map((it) => String(it && it.sec))
-}
-
 function normalizeAdvice(parsed, opts) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const meta = o.meta && typeof o.meta === 'object' ? o.meta : {}
-  const real = o.real instanceof Set ? o.real : logSecondsSet(o.body !== undefined ? o.body : '')
   const p = parsed && typeof parsed === 'object' ? parsed : {}
-  const snap = makeSecSnap(real)
 
-  const weakPick = pickSec(p.weakSpots, 5, [['point', 92], ['fix', 104]], snap)
-  const pathPick = pickSec(p.reviewPath, 5, [['label', 40], ['why', 80]], snap)
-  const quizPick = pickSec(p.quiz, 3, [['question', 120], ['answer', 120]], snap)
+  const weakPick = pickItems(p.weakSpots, 5, [['point', 92], ['fix', 104]])
+  const pathPick = pickItems(p.reviewPath, 5, [['label', 40], ['why', 80]])
+  const quizPick = pickItems(p.quiz, 3, [['question', 120], ['answer', 120]])
 
   const weakSpots = weakPick.items
   const reviewPath = pathPick.items
@@ -1198,19 +1184,7 @@ function normalizeAdvice(parsed, opts) {
       path: Array.isArray(p.reviewPath) ? p.reviewPath.length : 0,
       quiz: Array.isArray(p.quiz) ? p.quiz.length : 0,
     }
-    const error = rawCounts.weak + rawCounts.path + rawCounts.quiz > 0 ? 'sec-mismatch' : 'empty-content'
-    return {
-      ok: false,
-      error,
-      dropped,
-      rawCounts,
-      modelSecs: {
-        weak: secBrief(p.weakSpots),
-        path: secBrief(p.reviewPath),
-        quiz: secBrief(p.quiz),
-      },
-      realSample: Array.from(real).slice(0, 8),
-    }
+    return { ok: false, error: 'empty-content', dropped, rawCounts }
   }
   return {
     ok: true,
@@ -1239,8 +1213,6 @@ function normalizeQuiz(parsed, opts) {
   const o = opts && typeof opts === 'object' ? opts : {}
   const p = parsed && typeof parsed === 'object' ? parsed : {}
   if (!Array.isArray(p.quiz)) return { ok: false, error: 'parse-failed' }
-  const real = o.real instanceof Set ? o.real : logSecondsSet(o.body !== undefined ? o.body : '')
-  const snap = makeSecSnap(real)
   const n = clampQuizCount(o.count)
 
   const quiz = []
@@ -1252,12 +1224,7 @@ function normalizeQuiz(parsed, opts) {
       dropped++
       continue
     }
-    const sec = snap(it && it.sec)
-    if (sec === null) {
-      dropped++
-      continue
-    }
-    quiz.push({ question, answer, sec })
+    quiz.push({ question, answer })
     if (quiz.length >= n) break
   }
   if (!quiz.length) return { ok: false, error: 'parse-failed', dropped }
@@ -1335,7 +1302,7 @@ module.exports = {
   normalizeOutline,
   parseOutline,
   draftOutlineByTime,
-  pickSec,
+  pickItems,
   normalizeSummary,
   parseSummary,
   normalizeLevel,
