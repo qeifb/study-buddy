@@ -22,7 +22,13 @@ function toolsDir() {
   for (const d of cands) { try { if (fs.existsSync(d)) return d } catch {} }
   return cands[0] || ''
 }
-function pyPath() { return path.join(toolsDir(), 'pyenv', 'python.exe') }
+function pyPath() {
+  const tools = toolsDir()
+  // Windows 虚拟环境的 python.exe 在 pyenv\Scripts\ 下；兼容旧开发环境根目录 python.exe
+  const cands = [path.join(tools, 'pyenv', 'Scripts', 'python.exe'), path.join(tools, 'pyenv', 'python.exe')]
+  for (const p of cands) { try { if (fs.existsSync(p)) return p } catch {} }
+  return cands[0]
+}
 function recordScriptPath() { return path.join(toolsDir(), 'record_loopback.py') }
 
 function windowsBuild() {
@@ -51,7 +57,7 @@ function probeCapabilities() {
     systemLoopback: platformOk && hasPy && hasScript,
     supported: platformOk && hasPy && hasScript,
     tools: { dir: tools, py: hasPy, recordScript: hasScript, processRecorder: fs.existsSync(exe) },
-    reason: !platformOk ? '非 Windows 平台不支持 WASAPI loopback' : (!hasPy || !hasScript ? '缺少录音运行时（pyenv/record_loopback.py）' : ''),
+    reason: !platformOk ? '非 Windows 平台不支持 WASAPI loopback' : (!hasPy || !hasScript ? '缺少录音运行时（请先在 设置 → 其他设置 → 安装 / 修复转写环境 配置系统环境）' : ''),
   }
 }
 
@@ -300,29 +306,30 @@ function stopCapture(opts = {}) {
     const elapsed = Math.max(0, (Date.now() - job.startedAt) / 1000)
     // 强制中途停止：立即杀录制进程并删除录音文件（含 .part），不保存、不转写、不写日志
     if (discard) {
-      return new Promise((resolveDiscard) => {
-        const cleanupDiscard = () => {
-          if (current === job) current = null
-          try { if (job.stopFile) fs.rmSync(job.stopFile, { force: true }) } catch {}
-          try { if (job.outPath && fs.existsSync(job.outPath)) fs.rmSync(job.outPath, { force: true }) } catch {}
-          try {
-            const part = String(job.outPath || '') + '.part'
-            if (job.outPath && fs.existsSync(part)) fs.rmSync(part, { force: true })
-          } catch {}
-          resolveDiscard({ ok: true, canceled: true, discarded: true, path: '', file: '', bytes: 0, seconds: 0 })
-        }
-        if (job.exited) return cleanupDiscard()
-        let settled = false
-        const onExit = () => { if (!settled) { settled = true; cleanupDiscard() } }
-        job.exitResolvers.push(onExit)
-        try { job.cp.kill() } catch {}
+      const cleanupDiscard = () => {
+        if (current === job) current = null
+        try { if (job.stopFile) fs.rmSync(job.stopFile, { force: true }) } catch {}
+        try { if (job.outPath && fs.existsSync(job.outPath)) fs.rmSync(job.outPath, { force: true }) } catch {}
         try {
-          if (process.platform === 'win32' && job.cp && job.cp.pid) {
-            spawnSync('taskkill', ['/PID', String(job.cp.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
-          }
+          const part = String(job.outPath || '') + '.part'
+          if (job.outPath && fs.existsSync(part)) fs.rmSync(part, { force: true })
         } catch {}
-        setTimeout(() => { try { job.cp.kill('SIGKILL') } catch {}; onExit() }, 1500)
-      })
+        resolve({ ok: true, canceled: true, discarded: true, path: '', file: '', bytes: 0, seconds: 0 })
+      }
+      if (job.exited) { cleanupDiscard(); return }
+      let settled = false
+      const onExit = () => { if (!settled) { settled = true; cleanupDiscard() } }
+      job.exitResolvers.push(onExit)
+      try { job.cp.kill() } catch {}
+      try {
+        if (process.platform === 'win32' && job.cp && job.cp.pid) {
+          // 用异步 spawn 结束进程树，避免 spawnSync 在部分环境下阻塞事件循环导致停止 Promise 迟迟不返回
+          const k = spawn('taskkill', ['/PID', String(job.cp.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+          try { k.on('error', () => {}) } catch {}
+        }
+      } catch {}
+      setTimeout(() => { try { job.cp.kill('SIGKILL') } catch {}; onExit() }, 1500)
+      return
     }
     // 权威最短时长拦截：不足 30 秒且非强制停止时，不写 stop 文件、不杀进程、不 finalize，录音继续
     if (!force && !job.exited && elapsed < MIN_RECORD_SECONDS) {

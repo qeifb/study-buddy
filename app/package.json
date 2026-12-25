@@ -1,7 +1,7 @@
 {
   "name": "study-buddy",
   "productName": "StudyBuddy",
-  "version": "1.16.1",
+  "version": "1.16.2",
   "description": "学伴答疑",
   "main": "main.js",
   "type": "commonjs",

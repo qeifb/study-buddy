@@ -100,10 +100,10 @@ function handleStdoutLine(line) {
 function spawnWorker(config) {
   const cfg = config && typeof config === 'object' ? config : readAsrConfig()
   const tools = toolsDir()
-  const py = path.join(tools, 'pyenv', 'python.exe')
+  const py = [path.join(tools, 'pyenv', 'Scripts', 'python.exe'), path.join(tools, 'pyenv', 'python.exe')].find((c) => { try { return fs.existsSync(c) } catch { return false } }) || path.join(tools, 'pyenv', 'Scripts', 'python.exe')
   const script = path.join(tools, 'transcribe.py')
   const svDir = path.join(tools, 'models', 'sensevoice-small')
-  if (!fs.existsSync(py) || !fs.existsSync(script)) return Promise.reject(new Error('缺少语音转写运行环境或 transcribe.py，请在「设置 → 其他设置 → 配置系统环境」点击「下载引擎」'))
+  if (!fs.existsSync(py) || !fs.existsSync(script)) return Promise.reject(new Error('缺少语音转写运行环境或 transcribe.py，请在「设置 → 其他设置 → 安装 / 修复转写环境」配置系统环境'))
   const dummyOut = path.join(os.tmpdir(), `sb-asr-ready-${process.pid}.json`)
   const args = [script, '--serve', '--out', dummyOut, '--language', 'auto', '--device', cfg.device || 'auto', '--speed', cfg.speed || 'balanced']
   if (fs.existsSync(svDir)) args.push('--sensevoice-dir', svDir)

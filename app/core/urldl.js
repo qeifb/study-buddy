@@ -134,7 +134,7 @@ function probeAvDurations(audioFile, videoFile) {
   return new Promise((resolve) => {
     const tools = toolsDir()
     const script = path.join(tools, 'probe_av_duration.py')
-    const py = path.join(tools, 'pyenv', 'python.exe')
+    const py = [path.join(tools, 'pyenv', 'Scripts', 'python.exe'), path.join(tools, 'pyenv', 'python.exe')].find((c) => { try { return fs.existsSync(c) } catch { return false } }) || path.join(tools, 'pyenv', 'Scripts', 'python.exe')
     const done = (out) => {
       let audioDuration = 0
       let videoDuration = 0

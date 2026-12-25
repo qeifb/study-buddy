@@ -47,7 +47,7 @@ function cleanup(outdir) {
 function extractFrames(videoPath, opts = {}) {
   return new Promise((resolve) => {
     const tools = toolsDir()
-    const py = path.join(tools, 'pyenv', 'python.exe')
+    const py = [path.join(tools, 'pyenv', 'Scripts', 'python.exe'), path.join(tools, 'pyenv', 'python.exe')].find((c) => { try { return fs.existsSync(c) } catch { return false } }) || path.join(tools, 'pyenv', 'Scripts', 'python.exe')
     const script = path.join(tools, 'vframe_extract.py')
     const outDir = opts.outdir || opts.outDir || fs.mkdtempSync(path.join(os.tmpdir(), 'sb-vframes-'))
     if (!fs.existsSync(py) || !fs.existsSync(script)) return resolve({ ok: false, error: 'vframe-runtime-missing', frames: [], outdir: outDir, dir: outDir })
