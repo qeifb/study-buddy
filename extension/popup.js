@@ -163,7 +163,7 @@ async function refreshSniff(force) {
       btn.disabled = true
       btn.textContent = '提交中…'
       $('sniff-status').textContent = '正在提交下载转码任务…'
-      const rr = await send({ type: 'sb-capture-lesson', srcs: it.src ? [it.src] : [], title: it.title || '', pageUrl: it.pageUrl || '', pageTitle: it.pageTitle || '' })
+      const rr = await send({ type: 'sb-capture-lesson', srcs: it.src ? [it.src] : [], title: it.title || '', pageUrl: it.pageUrl || '', pageTitle: it.pageTitle || '', titleSource: it.titleSource || '' })
       btn.disabled = false
       btn.textContent = '下载'
       if (rr && rr.ok) $('sniff-status').textContent = rr.queued ? `已入队（第 ${rr.position || 1} 位）：${it.title || '视频'}` : `已提交下载转码：${it.title || '视频'}`

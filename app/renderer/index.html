@@ -106,15 +106,17 @@
               <button id="btn-outline" class="chip" type="button" hidden aria-hidden="true" tabindex="-1"></button>
             </div>
             <input id="file-image" type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif">
-            <span class="spacer"></span>
+            <!-- v1.17.2：日志选择框移到「导入视频」旁，文案「日志选择」+ [自动] 小图标标签 -->
             <div id="composer-course-host">
-              <label id="course-pick" class="course-pick" title="不选：自动检索全部课程记录；选定：只参考这一门课">
+              <label id="course-pick" class="course-pick" title="日志选择：默认自动检索全部课程记录；选定则只参考这一门课">
                 <span class="course-pick-icon"><span class="ico"><i data-ico="book" data-size="13"></i></span></span>
                 <select id="course-select" hidden aria-label="选择课程"><option value="">自动选择</option></select>
-                <input id="course-picker-input" class="cp-input" type="text" readonly placeholder="选择课程记录（可选）" aria-label="选择或搜索课程记录" autocomplete="off">
+                <input id="course-picker-input" class="cp-input" type="text" readonly placeholder="日志选择" aria-label="日志选择（自动）" autocomplete="off">
+                <span class="cp-auto-badge" title="自动检索全部课程记录"><i data-ico="sparkles" data-size="11"></i><span>自动</span></span>
                 <div id="course-picker-pop" class="cp-pop" hidden></div>
               </label>
             </div>
+            <span class="spacer"></span>
             <button id="btn-send" class="send" type="button" title="发送" aria-label="发送" disabled><i data-ico="send" data-size="17"></i></button>
           </div>
         </div>
@@ -213,13 +215,13 @@
                 <div class="tip-anchor">
                   <span>工作模式</span>
                   <button class="tip-btn" type="button" data-tip="aimode">!</button>
-                  <div class="tip-pop" id="tip-aimode">离线：仅依据本机课程日志，不联网；导图 / 总结 / 建议 / 专家不调用模型；<br>标准：智能识别课程内容进行总结；<br>创造：知识导图补充扩展内容，扩展带「创」标记</div>
+                  <div class="tip-pop" id="tip-aimode">离线：仅依据本机课程日志，不联网；导图 / 总结 / 建议 / 专家不调用模型；<br>标准：智能识别课程内容进行总结；<br>创造：知识导图补充扩展内容，扩展要点带星芒图标</div>
                 </div>
               </div>
               <div class="field">
                 <label class="chk"><input type="radio" name="aimode" value="offline"><span><b>离线模式</b> 不调用 AI 模型，只基于本地课程记录做结构化整理，不生成 AI 总结或建议</span></label>
                 <label class="chk"><input type="radio" name="aimode" value="standard" checked><span><b>标准模式</b> 按所选模型生成总结、建议与专家内容（推荐）</span></label>
-                <label class="chk"><input type="radio" name="aimode" value="creative"><span><b>创造模式</b> 在知识导图里补充课本之外的扩展知识，并用「创」标记区分</span></label>
+                <label class="chk"><input type="radio" name="aimode" value="creative"><span><b>创造模式</b> 在知识导图里补充课本之外的扩展知识，扩展要点用星芒图标区分</span></label>
                 <div class="field-tip" id="ai-mode-hint" style="margin-top:6px"></div>
               </div>
 
@@ -433,6 +435,19 @@
                   </div>
                 </div>
               </details>
+              <div class="pane-divider"></div>
+              <div class="pane-title"><span class="pane-title-main">应用更新</span></div>
+              <div class="field">
+                <div class="test-row">
+                  <button class="btn" id="btn-check-update" type="button" aria-label="检查更新" title="检查是否有新版本"><span class="ico"><i data-ico="refresh" data-size="15"></i></span> 检查更新</button>
+                  <span class="test-result" id="update-status">正在读取版本…</span>
+                </div>
+                <div class="test-row" id="update-actions" hidden>
+                  <button class="btn primary" id="btn-install-update" type="button">立即重启安装</button>
+                  <button class="btn" id="btn-snooze-update" type="button">稍后</button>
+                </div>
+                <div class="field-tip" id="update-hint" style="margin-top:6px"></div>
+              </div>
               <div class="settings-sign">qeifb</div>
             </div>
           </div>
@@ -579,12 +594,13 @@
                   <input class="ol-num" id="outline-fontsize" type="number" min="10" max="40" step="1" value="13">
                   <span class="ol-unit">px</span>
                 </label>
+                <!-- v1.17.2：适应画布宽度改为字号设置旁的文字按钮，点击原位丝滑展开（不再用图标按钮） -->
+                <button class="ol-text-btn" id="btn-zoom-fit" type="button" aria-label="适应画布宽度" title="适应画布宽度：整张图刚好铺满画布宽度">适应画布宽度</button>
                 <span class="ol-tool-gap"></span>
                 <span class="zoom-ctl" title="缩放画布（也可按住 Ctrl 滚轮）">
                   <button class="icon-btn sm" id="btn-zoom-out" type="button" aria-label="缩小导图" title="缩小" data-tip="缩小导图"><span class="ico"><i data-ico="minus" data-size="16"></i></span></button>
                   <span id="zoom-val">100%</span>
                   <button class="icon-btn sm" id="btn-zoom-in" type="button" aria-label="放大导图" title="放大" data-tip="放大导图"><span class="ico"><i data-ico="plus" data-size="16"></i></span></button>
-                  <button class="icon-btn sm" id="btn-zoom-fit" type="button" aria-label="适应画布宽度" title="适宽：整张图刚好铺满画布宽度" data-tip="适应画布宽度"><span class="ico"><i data-ico="maximize" data-size="16"></i></span></button>
                 </span>
                 <button class="icon-btn" id="btn-outline-png" type="button" aria-label="导出导图为 PNG 图片" title="导出为 PNG 图片（画布有滚动时先缩小画布，可导出完整导图）" data-tip="导出导图为 PNG 图片"><span class="ico"><i data-ico="download" data-size="16"></i></span></button>
               </div>

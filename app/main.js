@@ -37,8 +37,10 @@ const { registerM5Ipc } = require('./ipc/m5')
 const { registerM5bIpc } = require('./ipc/m5b')
 const { registerShortcutsIpc } = require('./ipc/shortcuts')
 const { registerDiskIpc } = require('./ipc/disk')
+const { registerUpdaterIpc } = require('./ipc/updater')
 const toolsPaths = require('./ipc/tools-paths')
 const perfRunner = require('./core/perf-runner')
+const updaterCore = require('./core/updater')
 const { getMachineNames } = require('./ipc/gpu')
 
 const APP_DIR = paths.APP_DIR
@@ -57,6 +59,8 @@ let extServerInfo = null
 // T16：退出清理闸门（destroy 窗口会触发 window-all-closed，必须先判它）
 let _quittingAfterClean = false
 let _exitHardTimer = null
+// v1.17.0：应用自动更新器实例（打包态在 onReady 里初始化；开发态为 null）
+let updater = null
 let expertIpc = null
 let booksIpc = null
 let shortcutsIpc = null
@@ -1044,6 +1048,12 @@ function registerIpc() {
       }
     },
   })
+  // v1.17.0：应用自动更新（updater:state / check / install / snooze / openReleasePage）
+  registerUpdaterIpc({
+    ipcMain,
+    getUpdater: () => updater,
+    openExternal: (url) => shell.openExternal(url),
+  })
 }
 
 // 扩展端网页答疑：core/web-ask.js 已实现完整 handler（§3.15），主进程只负责注入真实依赖。
@@ -1090,7 +1100,7 @@ function broadcastCaptureEvent(payload) {
   }
 }
 
-async function downloadAndTranscribeExt(src, { title, onStage, signal } = {}) {
+async function downloadAndTranscribeExt(src, { title, titleIsPage, pageTitle, onStage, signal } = {}) {
   const core = require('./core/capture')
   const urldl = require('./core/urldl')
   const say = (stage, text) => { try { if (typeof onStage === 'function') onStage(stage, text) } catch {} }
@@ -1107,9 +1117,11 @@ async function downloadAndTranscribeExt(src, { title, onStage, signal } = {}) {
     }
     if (!dl || !dl.ok) return { ok: false, error: (dl && dl.error) || 'download-failed', detail: (dl && dl.detail) || '' }
     say('transcribe', '下载完成，开始转写…')
+    const realTitle = String((dl && dl.title) || '').trim()
+    const finalTitle = realTitle && (titleIsPage || !title) ? realTitle : (realTitle || title)
     const res = await core.transcribeAndSave({
       mediaPath: dl.file,
-      title,
+      title: finalTitle,
       notesDir: paths.getLogsDir(),
       signal,
       onProgress: (stage, text) => say(stage, text),
@@ -1136,7 +1148,16 @@ function buildExtPipeline() {
       if (job) {
         const key = job.jobId || job.chapterId
         const tr = job.transcribed && typeof job.transcribed === 'object' ? job.transcribed : {}
-        const base = { stage: type, ...(tr.file ? { file: tr.file } : {}), ...(tr.title || job.title ? { title: tr.title || job.title } : {}), ...(tr.segments !== undefined ? { segments: Number(tr.segments) || 0 } : {}) }
+        const base = { stage: type, source: String(job.source || 'ext'), videoTitle: String(job.videoTitle || job.title || '').slice(0, 160), ...(tr.file ? { file: tr.file } : {}), ...(tr.title || job.title ? { title: tr.title || job.title } : {}), ...(tr.segments !== undefined ? { segments: Number(tr.segments) || 0 } : {}) }
+        // v1.17.1：离线模式只有纯引擎转码（无 AI 修正）——verify 已短路跳过，这里让界面不出现「扩展 AI 修正｜开始/完成」的误导行
+        const offlineNow = (() => { try { return String((require('./core/settings').getAll() || {}).aiMode || '') === 'offline' } catch { return false } })()
+        if (type === 'ai-start' && offlineNow) {
+          // 离线：直接进入终态（转码+落盘已完成，跳过 AI 修正）
+          updateExtCaptureTask(key, { ...base, status: 'done', error: '', detail: '', reason: '', finishedAt: Date.now() })
+          broadcastCaptureEvent({ type: 'stage', stage: 'pipeline-offline-done', text: `扩展转码｜完成（离线模式，跳过 AI 修正）：${String(job.videoTitle || job.title || '').slice(0, 80)}`, fromExt: true, title: String(job.videoTitle || job.title || '').slice(0, 160), videoTitle: String(job.videoTitle || job.title || '').slice(0, 160), source: String(job.source || 'ext'), file: String(tr.file || '').slice(0, 500), segments: Number(tr.segments) || 0, pipeline: { type: 'offline-done', jobId: job.jobId || '', chapterId: job.chapterId || '' } })
+          return
+        }
+        if (type === 'ai-done' && offlineNow) return
         if (type === 'download-start' || type === 'transcode-start' || type === 'ai-start') {
           updateExtCaptureTask(key, { ...base, status: 'running', error: '', detail: '', reason: '' })
         } else if (type === 'transcode-done') {
@@ -1180,6 +1201,13 @@ function buildExtPipeline() {
           if (t.status === 'queued' || t.status === 'running') Object.assign(t, { status: 'canceled', error: 'canceled', finishedAt: Date.now(), updatedAt: Date.now() })
         }
       }
+      // 关键阶段写 app.log，便于事后追溯：此前 emit 只广播内存事件，真实 app.log 只有入队与 logs:changed
+      if (job && ['download-start', 'download-done', 'transcode-start', 'transcode-done', 'ai-start', 'ai-done', 'job-failed', 'job-canceled'].includes(type)) {
+        try {
+          const trNow = job.transcribed && typeof job.transcribed === 'object' ? job.transcribed : {}
+          appendAppLog('capture', `[ext:capture] pipeline ${type} jobId=${job.jobId || ''} title=${String(job.videoTitle || trNow.title || job.title || '').slice(0, 60)}${(ev && ev.error) ? ' error=' + String(ev.error).slice(0, 160) : ''}${trNow.file ? ' file=' + String(trNow.file).slice(0, 220) : ''}`)
+        } catch {}
+      }
       let text = type
       if (type === 'skip-duplicate') text = `跳过重复任务 ${ev.chapterId || ''}`.trim()
       else if (job) text = `${type}：${job.title || job.src || job.chapterId || ''}`.slice(0, 160)
@@ -1191,7 +1219,10 @@ function buildExtPipeline() {
         stage: `pipeline-${type}`,
         text,
         fromExt: true,
-        title: String(trInfo.title || (job && job.title) || '').slice(0, 160),
+        title: String(trInfo.title || (job && (job.videoTitle || job.title)) || '').slice(0, 160),
+        videoTitle: String((job && job.videoTitle) || trInfo.title || (job && job.title) || '').slice(0, 160),
+        source: String((job && job.source) || 'ext').slice(0, 40),
+        pageTitle: String((job && job.pageTitle) || '').slice(0, 160),
         file: String(trInfo.file || '').slice(0, 500),
         segments: Number(trInfo.segments) || 0,
         error: String((ev && ev.error) || '').slice(0, 300),
@@ -1233,6 +1264,13 @@ function buildExtPipeline() {
           })
         }
         if (!r || r.ok === false) throw failWith(r)
+        // 真实视频名以解析结果为准（抖音 desc / yt-dlp title.txt / 直链 title）：此前 r.title 被丢弃，
+        // 日志与卡片一直沿用扩展传进来的页面标题（如用户主页标题「就你会玩」）。
+        const realTitle = String((r && r.title) || '').trim()
+        if (realTitle) {
+          job.videoTitle = realTitle
+          if (job.titleIsPage || !job.title) job.title = realTitle
+        }
         return r
       } catch (e) {
         if (e && (e.name === 'AbortError' || e.name === 'CaptureAborted' || e.aborted === true || (signal && signal.aborted))) throw e
@@ -1249,10 +1287,13 @@ function buildExtPipeline() {
       try {
         const r = await core.transcribeAndSave({
           mediaPath: download.file,
-          title: job.title || '网页视频',
+          title: job.videoTitle || job.title || '网页视频',
           notesDir: paths.getLogsDir(),
           signal,
-          onProgress: (stage, text) => broadcastCaptureEvent({ type: 'stage', stage: String(stage || 'transcribe'), text: String(text || ''), fromExt: true }),
+          onProgress: (stage, text) => {
+            broadcastCaptureEvent({ type: 'stage', stage: String(stage || 'transcribe'), text: String(text || ''), fromExt: true, title: String(job.videoTitle || job.title || '').slice(0, 160), videoTitle: String(job.videoTitle || job.title || '').slice(0, 160), source: String(job.source || 'ext') })
+            try { appendAppLog('capture', `[ext:capture] stage ${String(stage || 'transcribe')} jobId=${job.jobId || ''} ${String(text || '').slice(0, 160)}`) } catch {}
+          },
         })
         if (!r || r.ok === false) {
           const code = String((r && r.error) || 'transcribe-failed')
@@ -1289,13 +1330,24 @@ function buildExtPipeline() {
           title: (transcribed && transcribed.title) || job.title || '',
           logPath,
           frameDescFn,
-          onStage: (stage, text) => broadcastCaptureEvent({ type: 'stage', stage: String(stage || 'proofread'), text: String(text || ''), fromExt: true }),
+          onStage: (stage, text) => {
+            try { appendAppLog('capture', `[ext:capture] proofread ${String(stage || 'proofread')} jobId=${job.jobId || ''} ${String(text || '').slice(0, 160)}`) } catch {}
+            // 离线模式：AI 修正被跳过，不再往日志卡追加「离线模式…」提示（避免在已结束的卡片后新建空卡）
+            if (String(stage || '') === 'proofread-skip' && /^离线模式/.test(String(text || ''))) return
+            broadcastCaptureEvent({ type: 'stage', stage: String(stage || 'proofread'), text: String(text || ''), fromExt: true, title: String((transcribed && transcribed.title) || job.videoTitle || job.title || '').slice(0, 160), videoTitle: String((transcribed && transcribed.title) || job.videoTitle || job.title || '').slice(0, 160), source: String(job.source || 'ext') })
+          },
           signal,
         })
         if (r && r.ok === false) {
           const code = String(r.error || 'proofread-failed')
           const detail = String(r.detail || r.message || r.note || '').slice(0, 600)
           attachPipelineError(job, code, detail)
+        }
+        // 校对成功若已由 AI 重命名日志，把最终 file/title 回写 job，让 ai-done 与 /ext/captureStatus 拿到新名
+        if (r && r.ok && job && job.transcribed && typeof job.transcribed === 'object') {
+          if (r.file) job.transcribed.file = String(r.file)
+          if (r.title) job.transcribed.title = String(r.title)
+          if (r.oldFile) job.transcribed.oldFile = String(r.oldFile)
         }
         return r
       } finally {
@@ -1317,6 +1369,10 @@ function makeExtCaptureAdapter(ctx) {
   return {
     async captureLesson({ tabId } = {}) {
       const pageUrl = /^https?:\/\//i.test(String(ctx.pageUrl || '')) ? String(ctx.pageUrl).trim() : ''
+      const pageTitle = String(ctx.pageTitle || '').trim()
+      const ctxTitle = String(ctx.title || '').trim()
+      // 标题来源判定：扩展标记 titleSource=page，或传进来的标题就是页面标题（如抖音用户主页标题「就你会玩」）
+      const titleIsPage = Boolean(ctx.titleIsPage) || ctx.titleSource === 'page' || Boolean(pageTitle && ctxTitle && ctxTitle === pageTitle)
       let srcs = (Array.isArray(ctx.srcs) ? ctx.srcs : []).filter((x) => typeof x === 'string' && /^https?:\/\//i.test(x))
       // blob: 地址只存在于浏览器内存，yt-dlp 无法直接下载：改用视频页面地址（如 B 站 BV 页）
       if (!srcs.length && pageUrl) srcs.push(pageUrl)
@@ -1357,6 +1413,9 @@ function makeExtCaptureAdapter(ctx) {
           src: srcs[0],
           preferSrcs: srcs.slice(),
           title: ctx.title,
+          titleIsPage,
+          pageTitle,
+          source: 'ext',
           url: ctx.pageUrl || '',
           fromExt: true,
         })
@@ -1370,15 +1429,15 @@ function makeExtCaptureAdapter(ctx) {
           }
         }
         const realJobId = (added[0] && added[0].jobId) || jobId
-        registerExtCaptureTask({ jobId: realJobId, chapterId, tabId, title: ctx.title, src: srcs[0], pageUrl: ctx.pageUrl || '' })
-        broadcastCaptureEvent({ type: 'stage', stage: 'pipeline-queued', text: `已入队三级流水线：${ctx.title || chapterId}`, fromExt: true })
+        registerExtCaptureTask({ jobId: realJobId, chapterId, tabId, title: ctx.title, videoTitle: '', titleIsPage, pageTitle, source: 'ext', src: srcs[0], pageUrl: ctx.pageUrl || '' })
+        broadcastCaptureEvent({ type: 'stage', stage: 'pipeline-queued', text: `已入队三级流水线：${ctx.title || chapterId}`, fromExt: true, title: ctx.title || '', videoTitle: ctx.title || '', source: 'ext', pageTitle })
         return {
           ok: true, queued: true, pipeline: true,
           jobId: realJobId, chapterId, title: ctx.title, status: 'queued',
           statusUrl: `/ext/captureStatus?jobId=${encodeURIComponent(realJobId)}`, pollAfterMs: 2000,
         }
       }
-      const res = await downloadAndTranscribeExt(srcs[0], { title: ctx.title, onStage: ctx.onStage, signal: ctx.signal })
+      const res = await downloadAndTranscribeExt(srcs[0], { title: ctx.title, titleIsPage, pageTitle, onStage: ctx.onStage, signal: ctx.signal })
       if (res && res.ok) return { ...res, url: ctx.pageUrl || '', title: res.title || ctx.title }
       return res
     },
@@ -1412,11 +1471,14 @@ async function handleExtCapture({ body } = {}) {
   appendAppLog('capture', `[ext:capture] 扩展请求抓取 tabId=${tabId} mode=${mode || '(普通)'} downloadOnly=${downloadOnly} srcs=${srcs.length} title=${title.slice(0, 60)}`)
   broadcastCaptureEvent({ type: 'stage', stage: 'connect', text: '扩展请求抓取 · 正在准备…', fromExt: true })
   const abortCtl = typeof core.beginAbortScope === 'function' ? core.beginAbortScope() : null
-  const onStage = (stage, text) => broadcastCaptureEvent({ type: 'stage', stage: String(stage || ''), text: String(text || ''), fromExt: true })
+  const titleIsPage = Boolean(b.titleIsPage) || String(b.titleSource || '') === 'page' || Boolean(String(b.pageTitle || '').trim() && title === String(b.pageTitle || '').trim())
+  const onStage = (stage, text) => broadcastCaptureEvent({ type: 'stage', stage: String(stage || ''), text: String(text || ''), fromExt: true, title: String(title || '').slice(0, 160), videoTitle: String(title || '').slice(0, 160), source: downloadOnly ? 'ext' : 'ext-page', pageTitle: String(b.pageTitle || '').slice(0, 160) })
   try {
     const adapter = makeExtCaptureAdapter({
       srcs,
       title,
+      titleIsPage,
+      pageTitle: String(b.pageTitle || '').trim(),
       pageUrl: pageUrlValid,
       downloadOnly,
       onStage,
@@ -1439,7 +1501,7 @@ async function handleExtCapture({ body } = {}) {
       appendAppLog('capture', `[ext:capture] 重复任务已跳过 jobId=${res.jobId || ''} chapterId=${res.chapterId || ''} status=${res.status || ''}`)
     } else if (res && res.ok) {
       appendAppLog('capture', `[ext:capture] 完成 ${res.file || ''} 段数=${res.segments || 0}`)
-      broadcastCaptureEvent({ type: 'stage', stage: 'done', text: `已保存到本地：${res.file || ''}`, fromExt: true, title: String(res.title || title || '').slice(0, 160), file: String(res.file || '').slice(0, 500), segments: Number(res.segments) || 0 })
+      broadcastCaptureEvent({ type: 'stage', stage: 'done', text: `已保存到本地：${res.file || ''}`, fromExt: true, title: String(res.title || title || '').slice(0, 160), videoTitle: String(res.title || title || '').slice(0, 160), source: downloadOnly ? 'ext' : 'ext-page', pageTitle: String(b.pageTitle || '').slice(0, 160), file: String(res.file || '').slice(0, 500), segments: Number(res.segments) || 0 })
     } else {
       appendAppLog('capture', `[ext:capture] 失败 ${(res && res.error) || 'unknown'} ${String((res && res.detail) || '').slice(0, 160)}`)
       const failReason = friendlyCaptureFailure((res && res.error) || 'unknown', (res && res.detail) || '')
@@ -1732,6 +1794,30 @@ async function onReady() {
     }
 
     appendAppLog('boot', `主进程就绪 +${sinceBoot()}，本地服务 127.0.0.1:${extServerInfo.port}（web-ask 已注入=${extServerInfo.hasWebAskHandler()}）`)
+    // v1.17.0：自动更新器（仅打包态启用；开发态默认禁用，不阻塞启动）
+    try {
+      updater = updaterCore.createUpdater({
+        app,
+        dialog,
+        env: process.env,
+        getWindow: () => win,
+        showMainWindow,
+        beforeInstall: () => {
+          // 立即重启安装前：把退出标志置位，避免主窗口 close 拦截/询问关闭方式
+          try { isQuitting = true } catch {}
+          try { if (tray) { tray.destroy(); tray = null } } catch {}
+        },
+        log: (level, text) => appendAppLog('updater', `[${level}] ${text}`),
+        onState: (state) => {
+          for (const w of BrowserWindow.getAllWindows()) {
+            try { w.webContents.send('updater:status', state) } catch {}
+          }
+        },
+      })
+      updater.init()
+    } catch (err) {
+      appendAppLog('updater', `初始化失败（不影响启动）：${err && err.message ? err.message : err}`)
+    }
   } catch (err) {
     appendAppLog('boot', `启动失败: ${err && err.stack ? err.stack : err}`)
     app.quit()
@@ -1741,6 +1827,13 @@ async function onReady() {
 // T16：退出清理链（顺序不可调换：destroy 窗口 → 等 1500ms → 清 AI 缓存 / flushPendingClean → app.quit）
 function onBeforeQuit(event) {
   isQuitting = true
+  // v1.17.0：自动更新退出安装时，必须让退出走通（不 preventDefault 延迟），否则 NSIS 安装器会被拖慢/打断
+  const updateInstalling = Boolean(updater && typeof updater.isQuittingForInstall === 'function' && updater.isQuittingForInstall())
+  if (updateInstalling) {
+    try { updater.stop() } catch {}
+    try { if (extPipeline && typeof extPipeline.stop === 'function') extPipeline.stop() } catch {}
+    return
+  }
   // 退出时强制收尾正在进行的录音（不受最短 30 秒限制），尽量保留已录 WAV 且不挂起退出
   try {
     const audioCore = require('./core/audio')

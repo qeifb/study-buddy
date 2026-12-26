@@ -1,0 +1,22 @@
+'use strict'
+const assert = require('assert')
+const R = require('./version-rules.cjs')
+let pass = 0, fail = 0
+function t(name, fn) { try { fn(); pass++; console.log('  ✓ ' + name) } catch (e) { fail++; console.log('  ✗ ' + name + ' :: ' + (e && e.message)) } }
+t('parse 1.17.1', () => assert.deepStrictEqual({ ...R.parseVersion('1.17.1'), raw: '' }, { major: 1, minor: 17, small: 1, raw: '' }))
+t('parse 非法格式', () => { for (const s of ['', '1.2', '1.2.3.4', 'a.b.c', '1.17.0x', 'v1.17.1', '1..1', '1.2.']) assert.strictEqual(R.parseVersion(s), null, s) })
+t('next 常规递增', () => { assert.strictEqual(R.nextVersion('1.17.1'), '1.17.2'); assert.strictEqual(R.nextVersion('1.17.2'), '1.17.3'); assert.strictEqual(R.nextVersion('1.17.8'), '1.17.9'); assert.strictEqual(R.nextVersion('2.3.4'), '2.3.5') })
+t('next 跳过个位为 0 的小阶段', () => { assert.strictEqual(R.nextVersion('1.17.9'), '1.17.11'); assert.strictEqual(R.nextVersion('1.17.19'), '1.17.21'); assert.strictEqual(R.nextVersion('1.17.89'), '1.17.91') })
+t('next 小阶段满 100 进位到中阶段', () => { assert.strictEqual(R.nextVersion('1.17.99'), '1.18.1'); assert.strictEqual(R.nextVersion('1.18.99'), '1.19.1') })
+t('next 中阶段进位时跳过个位为 0 的中阶段', () => { assert.strictEqual(R.nextVersion('1.19.99'), '1.21.1'); assert.strictEqual(R.nextVersion('1.29.99'), '1.31.1') })
+t('next 中阶段超过 1000 进位到大阶段', () => { assert.strictEqual(R.nextVersion('1.999.99'), '2.1.1'); assert.strictEqual(R.nextVersion('2.999.99'), '3.1.1') })
+t('next 拒绝非法输入', () => { for (const v of ['1.18.100', '1.17.101', '1.1001.9', '1.20.1', '1.17.10', '1.17.0', 'abc']) assert.throws(() => R.nextVersion(v), /版本号非法/, v) })
+t('isValid 合法样例', () => { for (const v of ['1.17.1', '1.17.9', '1.17.11', '1.17.99', '1.18.1', '1.19.99', '1.21.1', '2.1.1', '12.34.56']) assert.strictEqual(R.isValidVersion(v), true, v) })
+t('isValid 拒绝个位为 0 的段', () => { for (const v of ['1.17.10', '1.17.20', '1.17.100', '1.20.1', '1.10.1', '10.1.1', '2.30.5']) assert.strictEqual(R.isValidVersion(v), false, v) })
+t('isValid 拒绝越界/零/格式错', () => { for (const v of ['1.17.101', '1.1001.1', '1.17.0', '0.1.1', '1.0.1', '1.2.3.4', 'v1.17.1', '', null, undefined]) assert.strictEqual(R.isValidVersion(v), false, String(v)) })
+t('assertVersion 抛错', () => { assert.throws(() => R.assertVersion('1.17.10'), /版本号非法/); assert.doesNotThrow(() => R.assertVersion('1.17.11')) })
+t('随机性质：合法版本 next 后必合法且严格递增', () => { let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff; for (let i = 0; i < 3000; i++) { const maj = 1 + Math.floor(rnd() * 9); const min = 1 + Math.floor(rnd() * 9); const sm = 1 + Math.floor(rnd() * 9); const v = `${maj}.${min}.${sm}`; assert.strictEqual(R.isValidVersion(v), true, v); const n = R.nextVersion(v); assert.strictEqual(R.isValidVersion(n), true, v + '→' + n); const a = R.parseVersion(v), b = R.parseVersion(n); const cmp = (b.major - a.major) || (b.minor - a.minor) || (b.small - a.small); assert.ok(cmp > 0, v + '→' + n) } })
+t('个位非 0 且非 9 的末位版本递增只动小阶段 +1', () => { for (const s of [1,2,3,4,5,6,7,8,11,12,13,14,15,16,17,18,21,51,61,71,81,91]) { const n = R.nextVersion('1.17.' + s); assert.strictEqual(n, '1.17.' + (s + 1), '1.17.' + s + '→' + n) } })
+t('全量枚举：合法版本 next 合法且无个位 0', () => { let count = 0; for (let min = 1; min <= 25; min++) for (let sm = 1; sm <= 99; sm++) { if (min % 10 === 0 || sm % 10 === 0) continue; const v = `1.${min}.${sm}`; const n = R.nextVersion(v); count++; assert.ok(R.isValidVersion(n), v + '→' + n); for (const seg of n.split('.')) assert.notStrictEqual(Number(seg) % 10, 0, n) } assert.ok(count > 1000, 'count=' + count) })
+console.log(`\n=== test-version-rules 汇总 ===\n  ${pass} 通过 / ${fail} 失败（共 ${pass + fail} 项）`)
+process.exit(fail ? 1 : 0)

@@ -62,6 +62,16 @@ function toolsDir() {
 
 function checkAbort(signal) { if (signal && signal.aborted) throw new CaptureAborted('抓取已取消') }
 
+// 与 core/media.js readTransOptions 同口径：读设置里的加速档位 / GPU 档位，仅用于转码日志展示
+function readTransOptions() {
+  try {
+    const s = require('./settings').getAll() || {}
+    const speed = ['performance', 'balanced', 'quiet'].includes(String(s.transSpeed)) ? String(s.transSpeed) : 'balanced'
+    const mode = ['auto', 'gpu', 'cpu'].includes(String(s.accelMode)) ? String(s.accelMode) : 'auto'
+    return { speed, device: mode === 'gpu' ? 'dml' : mode === 'cpu' ? 'cpu' : 'auto' }
+  } catch { return { speed: 'balanced', device: 'auto' } }
+}
+
 // 极简 CDP 客户端（规格 5.9.1）：WebSocket JSON-RPC + 超时拒绝
 class Cdp {
   constructor(ws) {
@@ -301,9 +311,18 @@ async function downloadHls(m3u8Url, destFile, referer, onProgress, signal) {
 async function transcribe(file, opts = {}) {
   checkAbort(opts.signal)
   if (!file || !fs.existsSync(file)) return { ok: false, error: 'file-not-found' }
+  const say = (stage, text) => { try { if (typeof opts.onProgress === 'function') opts.onProgress(stage, String(text || '')) } catch {} }
   transcribing = true
   try {
     let r = null
+    // 与 media.transcribeMedia 同构的起始阶段：扩展/抓取链路走常驻 worker 时，此前完全没有这两行日志
+    say('probe', '探测时长')
+    try {
+      const t = readTransOptions()
+      const dev = opts.device || t.device
+      const spd = opts.speed || t.speed
+      say('transcribe', `正在转写音频（SenseVoice · 设备 ${dev} · 档位 ${spd}）…`)
+    } catch {}
     try { r = await asrWorker.transcribeViaWorker(file, opts) } catch {}
     if (!r || (!r.ok && r.fallback)) {
       // 回退单次进程（复用 media 的转写输出，不写日志）
@@ -311,18 +330,23 @@ async function transcribe(file, opts = {}) {
       try {
         // 帧描述参数只在 transcribeAndSave 落盘后统一处理，避免单次回退路径重复抽帧/重复调模型
         const { chat, describeFn, frameDescFn, withFrames, vision, analyzeVision, ...asrOpts } = opts || {}
-        const single = await media.transcribeMedia(file, { ...asrOpts, notesDir: tmpNotes, onProgress: opts.onProgress })
+        // 回退单次进程：media.transcribeMedia 在保存时会发 stage='done'，会被扩展日志卡当成整卡终态提前结束（后续校对/改名另起新卡）——
+        // 这里统一改写为 'save' 再向上转发；若上层未传 onProgress 则传一个丢弃回调，避免 done 泄漏。
+        const relay = (stage, text) => { if (typeof opts.onProgress === 'function') { try { opts.onProgress(stage === 'done' ? 'save' : stage, text) } catch {} } }
+        const single = await media.transcribeMedia(file, { ...asrOpts, notesDir: tmpNotes, onProgress: relay })
         if (single && single.ok) {
           r = { ok: true, segments: single.segments, chars: single.chars, segmentList: single.segmentList || [], duration: single.duration, engine: 'sensevoice-single' }
         } else r = single || { ok: false, error: 'transcribe-failed' }
       } finally { try { fs.rmSync(tmpNotes, { recursive: true, force: true }) } catch {} }
     }
-    if (opts.signal && opts.signal.aborted) throw new CaptureAborted('抓取已取消')
+    if (opts.signal && opts.signal.aborted) { say('transcribe', '已取消转写任务'); throw new CaptureAborted('抓取已取消') }
     if (r && r.ok) {
       const segs = Array.isArray(r.segmentList) ? r.segmentList : []
       return { ok: true, segments: segs.length || r.segments || 0, chars: r.chars || 0, text: r.text || segs.map((s) => s.text || '').join(''), segmentList: segs, duration: r.duration || 0, engine: r.engine || '' }
     }
-    return r || { ok: false, error: 'transcribe-failed' }
+    const fail = r || { ok: false, error: 'transcribe-failed' }
+    say('transcribe', '转写失败：' + String((fail && (fail.error || fail.message)) || '未知原因').slice(0, 120))
+    return fail
   } finally { transcribing = false }
 }
 
@@ -334,10 +358,15 @@ async function transcribeAndSave(opts = {}) {
   const title = opts.title || media.safeName(path.basename(mediaPath, path.extname(mediaPath)))
   const duration = Number(r.duration) || (await media.probeDurationSec(mediaPath))
   const isVideo = media.isVideoFile(mediaPath)
+  const say = (stage, text) => { try { if (typeof opts.onProgress === 'function') opts.onProgress(stage, String(text || '')) } catch {} }
+  say('save', '正在写入课程日志…')
   const written = media.writeMediaLog(opts.notesDir || paths.getLogsDir(), {
     title, segments: r.segmentList || [], duration, file: mediaPath, video: isVideo, source: opts.source || path.basename(mediaPath),
   })
-  if (!written || !written.ok) return { ok: false, error: (written && written.error) || '日志写入失败' }
+  if (!written || !written.ok) { say('transcribe', '日志写入失败：' + String((written && written.error) || '未知原因').slice(0, 100)); return { ok: false, error: (written && written.error) || '日志写入失败' } }
+  // 注意：这里不要发 stage='done'——extCaptureMapStep 把 stage 'done' 当整卡终态并调 mediaCardFinish（此时还未校对/改名，会提前结束卡片）；
+  // 保存完成用 'save' 阶段文本即可，最终终态由 pipeline 的 ai-done / offline-done 发出。
+  say('save', `转写稿已保存：${path.basename(written.file || '')}（${(r.segmentList || []).length} 段）`)
   const base = { ok: true, file: written.file, title, segments: (r.segmentList || []).length, chars: r.chars || 0, duration, segmentList: r.segmentList || [] }
   // 视频批量链路：显式开帧描述/理解（或传入 chat/describeFn/frameDescFn）时组合 vframe→描述器→B15 vision，并写入同一日志
   const wantFrames = isVideo && (opts.withFrames || typeof opts.frameDescFn === 'function' || typeof opts.chat === 'function' || typeof opts.describeFn === 'function' || opts.vision || opts.analyzeVision)

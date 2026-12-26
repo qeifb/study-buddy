@@ -100,7 +100,7 @@ function registerUrlIpc(deps = {}) {
     const startUrlJob = () => {
     const ctl = new AbortController()
     mediaJob = { abort: ctl, file: url, jobId, startedAt: Date.now() }
-    broadcast({ type: 'start', jobId, file: url, name: url })
+    broadcast({ type: 'start', jobId, file: url, name: url, title: '网址转写', source: 'url' })
     log(`开始网址转写 jobId=${jobId} url=` + url.slice(0, 200))
     // 立即返回启动确认；下载/转写/校对在后台执行，结果由 media:event 推送
     void (async () => {
@@ -138,13 +138,14 @@ function registerUrlIpc(deps = {}) {
         // 画面证据：dl.videoFile 优先；若引擎返回的 file 本身是视频容器而 videoFile 为空，用 file 兜底
         let frameMediaPath = String(dl.videoFile || '').trim()
         if (!frameMediaPath && /\.(mp4|mkv|webm|mov|m4v|flv|ts)$/i.test(String(dl.file || ''))) frameMediaPath = String(dl.file || '')
+        broadcast({ type: 'stage', jobId, stage: 'title', text: `视频名：${String(realTitle || '').slice(0, 80) || '未知'}`, title: String(realTitle || '').slice(0, 160), videoTitle: String(realTitle || '').slice(0, 160), source: 'url' })
         const t = await media.transcribeMedia(dl.file, {
           title: realTitle || undefined,
           sourceUrl: url,
           frameMediaPath,
           signal: ctl.signal,
           onProgress: (stage, text) => {
-            broadcast({ type: 'stage', jobId, stage, text })
+            broadcast({ type: 'stage', jobId, stage, text, title: String(realTitle || '').slice(0, 160), videoTitle: String(realTitle || '').slice(0, 160), source: 'url' })
             log(`${stage} ${String(text || '').slice(0, 120)}`)
           },
         })

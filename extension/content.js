@@ -2728,6 +2728,7 @@
       title: item.title || '',
       pageUrl: location.href,
       pageTitle: document.title || '',
+      titleSource: item.titleSource || '',
     }, 20000)
     if (btn) { btn.disabled = Boolean(UI.contextLost); btn.textContent = '下载' }
     if (isFatalResp(r)) { markContextLost(); return }

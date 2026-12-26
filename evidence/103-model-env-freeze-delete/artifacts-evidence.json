@@ -1,0 +1,178 @@
+{
+  "at": "2026-12-26T19:06:15.689Z",
+  "courseware": {
+    "file": "",
+    "checks": [],
+    "rendered": {
+      "pages": [],
+      "docW": 1280,
+      "innerW": 1280
+    },
+    "baseline": {
+      "file": "courseware-所弟你抱怨好再抱怨一天哦我还抱怨好再抱怨一天你还-20261225-043356.html",
+      "pages": [
+        {
+          "page": 1,
+          "qk": null,
+          "qtxt": {
+            "x": 168,
+            "y": 351,
+            "w": 532,
+            "h": 38,
+            "sw": 532,
+            "cw": 532,
+            "fs": "28px",
+            "ws": "normal",
+            "flex": "0 1 auto",
+            "lh": "37.8px"
+          }
+        },
+        {
+          "page": 2,
+          "qk": null,
+          "qtxt": {
+            "x": 168,
+            "y": 892,
+            "w": 952,
+            "h": 38,
+            "sw": 952,
+            "cw": 952,
+            "fs": "28px",
+            "ws": "normal",
+            "flex": "0 1 auto",
+            "lh": "37.8px"
+          }
+        },
+        {
+          "page": 3,
+          "qk": null,
+          "qtxt": {
+            "x": 168,
+            "y": 1648,
+            "w": 532,
+            "h": 38,
+            "sw": 532,
+            "cw": 532,
+            "fs": "28px",
+            "ws": "normal",
+            "flex": "0 1 auto",
+            "lh": "37.8px"
+          }
+        },
+        {
+          "page": 4,
+          "qk": null,
+          "qtxt": {
+            "x": 168,
+            "y": 2404,
+            "w": 336,
+            "h": 38,
+            "sw": 336,
+            "cw": 336,
+            "fs": "28px",
+            "ws": "normal",
+            "flex": "0 1 auto",
+            "lh": "37.8px"
+          }
+        },
+        {
+          "page": 5,
+          "qk": null,
+          "qtxt": {
+            "x": 168,
+            "y": 3160,
+            "w": 588,
+            "h": 38,
+            "sw": 588,
+            "cw": 588,
+            "fs": "28px",
+            "ws": "normal",
+            "flex": "0 1 auto",
+            "lh": "37.8px"
+          }
+        },
+        {
+          "page": 6,
+          "qk": null,
+          "qtxt": {
+            "x": 168,
+            "y": 3916,
+            "w": 504,
+            "h": 38,
+            "sw": 504,
+            "cw": 504,
+            "fs": "28px",
+            "ws": "normal",
+            "flex": "0 1 auto",
+            "lh": "37.8px"
+          }
+        },
+        {
+          "page": 7,
+          "qk": null,
+          "qtxt": {
+            "x": 168,
+            "y": 4672,
+            "w": 616,
+            "h": 38,
+            "sw": 616,
+            "cw": 616,
+            "fs": "28px",
+            "ws": "normal",
+            "flex": "0 1 auto",
+            "lh": "37.8px"
+          }
+        },
+        {
+          "page": 8,
+          "qk": null,
+          "qtxt": {
+            "x": 168,
+            "y": 5428,
+            "w": 476,
+            "h": 38,
+            "sw": 476,
+            "cw": 476,
+            "fs": "28px",
+            "ws": "normal",
+            "flex": "0 1 auto",
+            "lh": "37.8px"
+          }
+        },
+        {
+          "page": 9,
+          "qk": null,
+          "qtxt": {
+            "x": 168,
+            "y": 6184,
+            "w": 644,
+            "h": 38,
+            "sw": 644,
+            "cw": 644,
+            "fs": "28px",
+            "ws": "normal",
+            "flex": "0 1 auto",
+            "lh": "37.8px"
+          }
+        },
+        {
+          "page": 10,
+          "qk": null,
+          "qtxt": {
+            "x": 168,
+            "y": 6940,
+            "w": 504,
+            "h": 38,
+            "sw": 504,
+            "cw": 504,
+            "fs": "28px",
+            "ws": "normal",
+            "flex": "0 1 auto",
+            "lh": "37.8px"
+          }
+        }
+      ]
+    }
+  },
+  "pptx": {}
+}

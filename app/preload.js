@@ -484,6 +484,16 @@ contextBridge.exposeInMainWorld('studyBuddy', {
     ),
   },
 
+  // ---------- v1.17.0 应用自动更新（ipc/updater.js：updater:state / check / install / snooze / openReleasePage + 事件 updater:status） ----------
+  updater: {
+    state: () => invoke('updater:state'),
+    check: () => invoke('updater:check'),
+    install: () => invoke('updater:install'),
+    snooze: () => invoke('updater:snooze'),
+    openReleasePage: () => invoke('updater:openReleasePage'),
+    onStatus: (handler) => subscribe('updater:status', handler),
+  },
+
   // ---------- T23 顶层窗口/退出（quit 放最后：探测脚本遍历调用时不会提前退出） ----------
   hideToTray: () => invoke('app:hideToTray'),
   forceShow: () => invoke('app:forceShow'),

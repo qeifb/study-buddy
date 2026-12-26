@@ -3,12 +3,12 @@
 /* 学习专家模块（core 层）
  *
  * 四个专家：教学课件 / 演示文稿 / 学术研究 / 论文写作。
- * 支持多种产物格式（正文类专家 html / docx / xlsx；演示文稿专家 pptx / html / docx / xlsx），生成前经 format-preflight 核实：
+ * 支持多种产物格式（正文类专家 html / docx；演示文稿专家 pptx / html / docx；v1.17.2 删除 xlsx），生成前经 format-preflight 核实：
  *   第104轮补充：正文类专家（教学课件/学术研究/论文写作）不再提供 PPTX 选项；若仍传 pptx，preflightFormat 直接 block 并提示改用「演示文稿」页签（不再按 HTML 生成后报“没吐出完整 HTML”）。
- *   · courseware / research / paper：默认 html，正文 HTML 路线；docx/xlsx 由 office-render
+ *   · courseware / research / paper：默认 html，正文 HTML 路线；docx 由 office-render
  *     转成 OOXML；选择 pptx 时诚实退回 HTML 并给出 formatNote（不声称生成 pptx）。
  *   · slides：默认 pptx，走「deck JSON → pptxgenjs 渲染 → 解包回读真实几何校验」；
- *     选择 html/docx 时由同一份已校验分页稿本地渲染；xlsx 被预检拦截。
+ *     选择 html/docx 时由同一份已校验分页稿本地渲染。
  *
  * 保留 040/042/044 的 HTML 鲁棒性：
  *   EXPERT_MAX_TOKENS=32768、htmlCompleteness（html/body 唯一/顺序/空 body）、
@@ -24,7 +24,7 @@ const { preflightFormat, FORMAT_LABEL } = require('./format-preflight')
 const personas = require('./expert-personas')
 const pq = require('./experts/prompt-quality')
 
-// v2：新增 4 格式（docx/xlsx/pptx）与 deck/格式 prompt；相对本地 v1 递增。
+// v2：新增格式（docx/pptx）与 deck/格式 prompt；相对本地 v1 递增。v1.17.2 起移除 xlsx。
 // v3（053）：paper 人设禁止输出「本次按…域处理/本次处理域」内部流程词，改为自然定位「论文写作 · 结构建议」；
 //           同时角色标注（paper 写作模板 / research 证据受限报告）与 HTML/PPTX 页脚声明口径统一，需重生成旧缓存。
 // v4（054）：slides 人设新增图表指标-模型口径硬规则（分类指标不得出现回归模型，一致性同步）；
@@ -70,7 +70,7 @@ const INNOVATION_BLOCK = personas.INNOVATION_BLOCK
 
 function buildFormatField(expert) {
   const fmts = Array.isArray(expert.formats) && expert.formats.length ? expert.formats : ['html']
-  const labels = { html: 'HTML 网页', pptx: 'PPTX 演示文稿', docx: 'Word 文档（.docx）', xlsx: 'Excel 表格（.xlsx）' }
+  const labels = { html: 'HTML 网页', pptx: 'PPTX 演示文稿', docx: 'Word 文档（.docx）' }
   const def = fmts.indexOf(expert.defaultFormat) >= 0 ? expert.defaultFormat : fmts[0]
   const options = [{ value: '', label: '自动（默认 ' + (labels[def] || def) + '）' }]
   for (const f of fmts) options.push({ value: f, label: labels[f] || f })
@@ -104,18 +104,18 @@ const EXPERTS = [
     name: '教学课件',
     tagline: '把一节课或一个主题，做成零依赖的单文件 HTML 课件',
     kind: 'html',
-    formats: ['html', 'docx', 'xlsx'],
+    formats: ['html', 'docx'],
     defaultFormat: 'html',
     minPages: 3,
     typography: { minBodyFont: 16 },
     fields: [
-      { key: 'topic', label: '课件主题', required: true, placeholder: '如：机器学习入门' },
-      { key: 'audience', label: '受众', placeholder: '如：本科生 / 高中生 / 零基础转行者' },
-      { key: 'pages', label: '分几页', placeholder: '如：5', type: 'number' },
+      { key: 'topic', label: '内容主题', required: true, placeholder: '如：机器学习入门' },
+      { key: 'audience', label: '受众群体', placeholder: '如：本科生 / 高中生 / 零基础转行者' },
+      { key: 'pages', label: '分页数', placeholder: '如：5', type: 'number' },
       { key: 'source', label: '素材来源（课程日志 / 本地转写）', type: 'log' },
       { key: 'style', label: '配色风格', placeholder: '如：深色 / 浅色 / 米色纸张' },
-      { key: 'outline', label: '必须覆盖的要点（可选）', placeholder: '一行一条，留空则由 AI 自行拟定', type: 'textarea' },
-      buildFormatField({ formats: ['html', 'docx', 'xlsx'], defaultFormat: 'html' }),
+      { key: 'outline', label: '生成要点(可选)', placeholder: '一行一条', type: 'points' },
+      { key: 'format', label: '文件类型', type: 'select', value: '', title: '不选则由 AI 按内容自动挑最合适的格式', options: [{ value: '', label: '自动（默认 HTML 网页）' }, { value: 'html', label: 'HTML 网页' }, { value: 'docx', label: 'Word 文档（.docx）' }] },
     ],
     persona: personas.COURSEWARE_PERSONA,
   },
@@ -125,7 +125,7 @@ const EXPERTS = [
     tagline: '产出真正的 .pptx 演示文稿：16:9 版式由本应用渲染，可直接用 PowerPoint / WPS 打开编辑',
     kind: 'pptx',
     formatted: true,
-    formats: ['pptx', 'html', 'docx', 'xlsx'],
+    formats: ['pptx', 'html', 'docx'],
     defaultFormat: 'pptx',
     minPages: 3,
     fields: [
@@ -134,8 +134,8 @@ const EXPERTS = [
       { key: 'pages', label: '幻灯片页数', placeholder: '如：8', type: 'number' },
       { key: 'source', label: '素材来源（课程日志 / 本地转写）', type: 'log' },
       { key: 'style', label: '视觉风格', placeholder: '如：深色专业 / 明亮简约' },
-      { key: 'outline', label: '必须覆盖的要点（可选）', placeholder: '一行一条', type: 'textarea' },
-      buildFormatField({ formats: ['pptx', 'html', 'docx', 'xlsx'], defaultFormat: 'pptx' }),
+      { key: 'outline', label: '生成要点(可选)', placeholder: '一行一条', type: 'points' },
+      { key: 'format', label: '文件类型', type: 'select', value: '', title: '不选则由 AI 按内容自动挑最合适的格式', options: [{ value: '', label: '自动（默认 PPTX 演示文稿）' }, { value: 'pptx', label: 'PPTX 演示文稿' }, { value: 'html', label: 'HTML 网页' }, { value: 'docx', label: 'Word 文档（.docx）' }] },
     ],
     persona: personas.SLIDES_PERSONA,
   },
@@ -144,7 +144,7 @@ const EXPERTS = [
     name: '学术研究',
     tagline: '就一个研究问题产出结构化调研报告（背景/现状/分歧/结论）',
     kind: 'html',
-    formats: ['html', 'docx', 'xlsx'],
+    formats: ['html', 'docx'],
     defaultFormat: 'html',
     minPages: 3,
     typography: { minBodyFont: 16 },
@@ -154,8 +154,8 @@ const EXPERTS = [
       { key: 'pages', label: '章节数', placeholder: '如：4', type: 'number' },
       { key: 'source', label: '素材来源（课程日志 / 本地转写）', type: 'log' },
       { key: 'style', label: '配色风格', placeholder: '如：浅色 / 深色' },
-      { key: 'outline', label: '必须覆盖的要点（可选）', placeholder: '一行一条', type: 'textarea' },
-      buildFormatField({ formats: ['html', 'docx', 'xlsx'], defaultFormat: 'html' }),
+      { key: 'outline', label: '生成要点(可选)', placeholder: '一行一条', type: 'points' },
+      { key: 'format', label: '文件类型', type: 'select', value: '', title: '不选则由 AI 按内容自动挑最合适的格式', options: [{ value: '', label: '自动（默认 HTML 网页）' }, { value: 'html', label: 'HTML 网页' }, { value: 'docx', label: 'Word 文档（.docx）' }] },
     ],
     persona: personas.RESEARCH_PERSONA,
   },
@@ -164,7 +164,7 @@ const EXPERTS = [
     name: '论文写作',
     tagline: '支持教练/反馈模式与初稿模式：给结构、论证地图与证据栏；初稿模式须确认并显著标注 AI 生成',
     kind: 'html',
-    formats: ['html', 'docx', 'xlsx'],
+    formats: ['html', 'docx'],
     defaultFormat: 'html',
     minPages: 3,
     typography: { minBodyFont: 16 },
@@ -175,8 +175,8 @@ const EXPERTS = [
       { key: 'pages', label: '章节数', placeholder: '如：5', type: 'number' },
       { key: 'source', label: '素材来源（课程日志 / 本地转写）', type: 'log' },
       { key: 'style', label: '配色风格', placeholder: '如：浅色学术' },
-      { key: 'outline', label: '已定下的要点（可选）', placeholder: '一行一条', type: 'textarea' },
-      buildFormatField({ formats: ['html', 'docx', 'xlsx'], defaultFormat: 'html' }),
+      { key: 'outline', label: '生成要点(可选)', placeholder: '一行一条', type: 'points' },
+      { key: 'format', label: '文件类型', type: 'select', value: '', title: '不选则由 AI 按内容自动挑最合适的格式', options: [{ value: '', label: '自动（默认 HTML 网页）' }, { value: 'html', label: 'HTML 网页' }, { value: 'docx', label: 'Word 文档（.docx）' }] },
     ],
     persona: personas.PAPER_PERSONA,
   },
@@ -1831,6 +1831,12 @@ async function runExpert(input, deps) {
   const def = findExpert(p.expertId)
   if (!def) return { ok: false, error: 'unknown-expert', checks: [], elapsedMs: Date.now() - t0 }
   const values = p.values && typeof p.values === 'object' ? p.values : {}
+  // v1.17.2（用户硬要求）：未选择日志素材时任何功能区块都不执行生成——不调模型、不写文件、不消耗额度，报错明确指向「未选择日志」
+  const hasLogFieldEarly = Array.isArray(def.fields) && def.fields.some((f) => f.type === 'log')
+  if (hasLogFieldEarly && !String(values.source === undefined || values.source === null ? '' : values.source).trim()) {
+    elog('拒绝开工 error=no-source-log expert=' + def.id)
+    return { ok: false, error: 'no-source-log', message: '未选择日志：请先在「素材来源」选择一篇课程日志后再生成', expertId: def.id, expertName: def.name, checks: [], elapsedMs: Date.now() - t0 }
+  }
   const topic = String(values.topic === undefined || values.topic === null ? '' : values.topic).trim()
   if (!topic) return { ok: false, error: 'no-topic', expertId: def.id, expertName: def.name, checks: [], elapsedMs: Date.now() - t0 }
 
@@ -2107,7 +2113,7 @@ async function runExpert(input, deps) {
       })
     }
 
-    // 理论不可达（xlsx 已在预检拦截）：诚实退回 HTML
+    // 理论不可达（不支持的格式已在预检拦截）：诚实退回 HTML
     const htmlFallback = deckToHtml(built.spec)
     formatNote = (formatNote ? formatNote + ' ' : '') + '「' + def.name + '」本次不支持直接输出该格式，已按 HTML 交付。'
     const written = writeArtifact({ expert: def, title: topic, html: htmlFallback, ext: 'html' }, d)
@@ -2306,7 +2312,7 @@ async function runExpert(input, deps) {
   }
   if (explicitTruncated) elog('注意：finishReason=' + finishReason + ' 但 HTML 已闭合完整，按完整产物处理（chars=' + html.length + '）')
 
-  /* 按格式落盘：html / docx / xlsx；pptx 对非 slides 专家诚实退回 HTML */
+  /* 按格式落盘：html / docx（v1.17.2 起删除 xlsx：这四类内容与表格格式不兼容也用不到）；pptx 对非 slides 专家诚实退回 HTML */
   const title = topic
   const roleNote = roleNoteFor(def)
   let written
@@ -2316,16 +2322,6 @@ async function runExpert(input, deps) {
       emit('rendering')
       const buf = await officeRender.htmlToDocx(html, { title, role: roleNote })
       written = writeArtifact({ expert: def, title, buf, ext: 'docx' }, d)
-    } else if (outFmt === 'xlsx') {
-      const blocks = officeRender.blocksFromHtml(html)
-      const tableCount = blocks.filter((b) => b.type === 'table' && b.rows && b.rows.length).length
-      if (!tableCount) {
-        formatNote = (formatNote ? formatNote + ' ' : '')
-          + '本次内容里没有表格结构，Excel 产物会退化成「章节 / 正文」两列；若要行列表格，建议改用含表格的内容重新生成。'
-      }
-      emit('rendering')
-      const buf = await officeRender.htmlToXlsx(html, { title })
-      written = writeArtifact({ expert: def, title, buf, ext: 'xlsx' }, d)
     } else if (outFmt === 'pptx') {
       formatNote = (formatNote ? formatNote + ' ' : '')
         + '「' + (def.name || '本专家') + '」当前链路产出的是网页正文，转 PPTX 需要分页结构，本次已按 HTML 交付。'

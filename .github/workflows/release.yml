@@ -1,0 +1,52 @@
+name: Release
+
+# v1.17.0：推 v* tag（或手动触发）时，在 windows-latest 上打包并发布到 GitHub Releases。
+# 产物：StudyBuddy-<version>-setup.exe / .blockmap / latest.yml；客户端 electron-updater 从 Release 读取 latest.yml。
+# 前置：仓库已包含本工作流与 v1.17.0 源码；使用内置 GITHUB_TOKEN（contents: write），无需 PAT。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+
+      - name: Build and publish GitHub Release
+        run: node tools/release.mjs --ci
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 代码签名（可选，签名就绪）：在仓库 Secrets 配置 WIN_CSC_LINK（.pfx 的 base64 或路径）与
+          # WIN_CSC_KEY_PASSWORD 后，electron-builder 会自动对 exe 与安装包签名；未配置时为空串，
+          # 保持未签名打包、构建照常成功。
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+
+      - name: Upload release artifacts (workflow artifact backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: studybuddy-release-${{ github.ref_name }}
+          path: |
+            dist/latest.yml
+            dist/*.blockmap
+            dist/*-setup.exe
+          if-no-files-found: error

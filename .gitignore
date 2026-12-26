@@ -1,38 +1,39 @@
-# 依赖（由 package-lock.json 还原，不入库）
 node_modules/
-
-# Electron 运行时缓存与打包产物
+dist*/
+tools/pyenv/
+tools/models/
+tools/ocr_py/
+tools/vendor/
 runtime/
-dist/
-dist-*/
-build/out/
-*.exe
-*.msi
-*.7z
-*.zip
-
-# 日志、本地数据与密钥（红线：绝不入库）
-*.log
 data/
-settings.json
-.env
-.env.*
-API key.txt
-API key*.txt
-*.key
-# 并行工作副本（只保留主版本 app/）
-app-b03/
-app-b04/
-
-# 临时文件与工具缓存
+_drafts/
+*.log
+agent.md
+agent.md.bak-*
+.dsh-meow/
+.agent-teams/
+.plan-mode/
+tmp-*/
 *.tmp
-*.bak
-*.bak-*
-.trae-html-share-packages/
-.screenshots/
-
-# 编辑器与系统
-.vscode/
-.idea/
-Thumbs.db
-Desktop.ini
+.git-credentials
+tool-test/
+resources/
+locales/
+contest/
+*.exe
+*.dll
+*.pyd
+*.onnx
+*.whl
+*.wav
+*.ogg
+*.pak
+*.dat
+*.bin
+*.ico
+*.png
+*.jpg
+*.webp
+!docs/images/*.png
+*.pyc
+__pycache__/

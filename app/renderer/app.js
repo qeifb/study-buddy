@@ -516,6 +516,146 @@
     }
   }
 
+
+  /* ---------- v1.17.0 应用自动更新 UI（对应 ipc/updater.js；不硬编码版本号，全部读运行时状态） ---------- */
+
+  let _updaterState = null
+  let _updaterManualBusy = false
+  let _updaterReleaseBtn = null
+
+  function updaterReleaseButton() {
+    const box = document.getElementById('update-hint')
+    if (!box) return null
+    if (!_updaterReleaseBtn) {
+      const b = el('button', 'btn', '打开发布页手动下载')
+      b.type = 'button'
+      b.id = 'btn-open-release'
+      b.style.marginLeft = '8px'
+      b.addEventListener('click', async () => {
+        try {
+          if (api && api.updater && typeof api.updater.openReleasePage === 'function') await api.updater.openReleasePage()
+        } catch (err) { toast('打开失败：' + (err && err.message ? err.message : String(err)), { kind: 'warn' }) }
+      })
+      _updaterReleaseBtn = b
+    }
+    return _updaterReleaseBtn
+  }
+
+  function setUpdaterHint(text, showRelease) {
+    const box = document.getElementById('update-hint')
+    if (!box) return
+    box.textContent = text || ''
+    if (showRelease) {
+      const b = updaterReleaseButton()
+      if (b) box.appendChild(b)
+    }
+  }
+
+  function renderUpdaterState(st) {
+    _updaterState = st || _updaterState || null
+    const statusEl = document.getElementById('update-status')
+    const actions = document.getElementById('update-actions')
+    const btnCheck = document.getElementById('btn-check-update')
+    if (!statusEl) return
+    const s = _updaterState || {}
+    const cur = String(s.currentVersion || '')
+    const next = String(s.availableVersion || '')
+    const status = String(s.status || 'idle')
+    const percent = s.progress && Number.isFinite(Number(s.progress.percent)) ? Math.max(0, Math.min(100, Math.round(Number(s.progress.percent)))) : 0
+    let text = ''
+    let hint = ''
+    let showActions = false
+    let showRelease = false
+    let checkBusy = false
+    if (status === 'checking') {
+      text = '正在检查更新…'
+      checkBusy = true
+    } else if (status === 'available' || status === 'downloading') {
+      text = '发现新版本' + (next ? ' v' + next : '') + '，正在下载 ' + percent + '%'
+      hint = '下载完成后会弹窗询问是否立即重启安装'
+      checkBusy = true
+    } else if (status === 'downloaded') {
+      text = '新版本' + (next ? ' v' + next : '') + ' 已下载完成'
+      if (s.snoozedVersion) hint = '已选择稍后：下次退出应用时会自动安装'
+      showActions = true
+    } else if (status === 'installing') {
+      text = '正在重启并安装更新…'
+      checkBusy = true
+    } else if (status === 'error') {
+      text = String(s.error || '检查更新失败')
+      hint = '可稍后重试，或打开发布页手动下载安装包'
+      showRelease = true
+    } else if (status === 'not-available') {
+      text = '已是最新版本' + (cur ? ' v' + cur : '')
+    } else if (status === 'disabled' || !s.enabled) {
+      text = '当前版本' + (cur ? ' v' + cur : '') + ' · 开发环境不启用自动更新'
+    } else {
+      text = '当前版本' + (cur ? ' v' + cur : '')
+    }
+    statusEl.textContent = text
+    if (actions) actions.hidden = !showActions
+    if (btnCheck) btnCheck.disabled = checkBusy || _updaterManualBusy
+    setUpdaterHint(hint, showRelease)
+  }
+
+  function initUpdaterUi() {
+    if (!api || !api.updater) return
+    const btnCheck = document.getElementById('btn-check-update')
+    const btnInstall = document.getElementById('btn-install-update')
+    const btnSnooze = document.getElementById('btn-snooze-update')
+    if (btnCheck) {
+      btnCheck.addEventListener('click', async () => {
+        if (_updaterManualBusy) return
+        _updaterManualBusy = true
+        renderUpdaterState(_updaterState)
+        try {
+          const res = await api.updater.check()
+          if (res && res.ok === false && res.status !== 'checking' && res.status !== 'downloading' && res.status !== 'downloaded') {
+            toast(String(res.error || '检查更新失败'), { kind: 'warn' })
+          } else if (res && res.status === 'not-available') {
+            toast('已是最新版本')
+          }
+        } catch (err) {
+          toast('检查更新失败：' + (err && err.message ? err.message : String(err)), { kind: 'warn' })
+        } finally {
+          _updaterManualBusy = false
+          try { const st = await api.updater.state(); if (st) renderUpdaterState(st) } catch {}
+        }
+      })
+    }
+    if (btnInstall) {
+      btnInstall.addEventListener('click', async () => {
+        try {
+          const res = await api.updater.install()
+          if (res && res.ok === false) toast(String(res.error || '启动安装失败'), { kind: 'warn' })
+        } catch (err) {
+          toast('启动安装失败：' + (err && err.message ? err.message : String(err)), { kind: 'warn' })
+        }
+      })
+    }
+    if (btnSnooze) {
+      btnSnooze.addEventListener('click', async () => {
+        try {
+          const res = await api.updater.snooze()
+          if (res && res.ok === false) toast(String(res.error || '操作失败'), { kind: 'warn' })
+          else toast('将在下次退出应用时自动安装更新')
+        } catch (err) {
+          toast('操作失败：' + (err && err.message ? err.message : String(err)), { kind: 'warn' })
+        }
+      })
+    }
+    try {
+      if (typeof api.updater.onStatus === 'function') api.updater.onStatus((st) => renderUpdaterState(st))
+    } catch {}
+    api.updater.state().then((st) => {
+      if (st && st.enabled !== undefined) renderUpdaterState(st)
+      else {
+        // 兜底：未启用/无状态时显示当前版本
+        api.info().then((info) => renderUpdaterState({ enabled: false, status: 'disabled', currentVersion: String((info && info.version) || '') })).catch(() => {})
+      }
+    }).catch(() => {})
+  }
+
   /* ---------- IME 守卫（Esc 等键盘处理共用） ---------- */
 
   const IME_GUARD_MS = 500
@@ -849,6 +989,13 @@
     uiClearMotion(mask)
     if (panel !== mask) uiClearMotion(panel)
     if (uiReduceMotion()) return
+    // v1.17.2（黑框 bug）：抽屉类弹层（设置 / 学习工具 data-drawer）不再先给整屏遮罩做 opacity 渐入或子块错落，
+    // 遮罩背景本身为透明（CSS：body.sidepanel .modal-mask[data-drawer]），只让面板自己的滑入动画播放，
+    // 避免「先出现一整块黑色遮罩、后侧边栏/面板才滑出来」。普通居中弹窗保持原有渐入。
+    if (mask.hasAttribute('data-drawer')) {
+      try { mask.style.background = '' } catch {}
+      return
+    }
     uiRunAnim(mask, [{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' })
     uiStaggerIn(panel)
   }
@@ -1773,7 +1920,7 @@
     if (hint) {
       hint.textContent =
         aimode === 'creative'
-          ? '当前：创造模式（知识导图补充扩展知识，并用「创」标记区分）'
+          ? '当前：创造模式（知识导图补充扩展知识，扩展要点用星芒图标区分）'
           : aimode === 'offline'
             ? '当前：离线模式（不调用 AI 模型，仅整理本地课程记录）'
             : '当前：标准模式（按所选模型生成总结、建议与专家内容）'
@@ -1807,7 +1954,7 @@
             v === 'offline'
               ? '当前：离线模式（不调用 AI 模型，仅整理本地课程记录）'
               : v === 'creative'
-                ? '当前：创造模式（知识导图补充扩展知识，并用「创」标记区分）'
+                ? '当前：创造模式（知识导图补充扩展知识，扩展要点用星芒图标区分）'
                 : '当前：标准模式（按所选模型生成总结、建议与专家内容）'
         }
         const extGroup = document.getElementById('ext-style-group')
@@ -4340,7 +4487,7 @@
     if (input) {
       input.value = ''
       input.readOnly = true
-      input.placeholder = '选择课程记录（可选）'
+      input.placeholder = '日志选择'
     }
     if (sel) {
       sel.value = ''
@@ -4978,10 +5125,8 @@
         return { ok: true, value: f }
       }
     }
-    const projFile = await projectChatSourceFile(ownerId, route.kind)
-    if (projFile) return { ok: true, value: projFile }
-    const latest = await latestChatLogFile(route.kind)
-    return { ok: true, value: latest || '' }
+    // v1.17.2（复查高#4）：未显式选择日志时不再自动回退「项目素材 / 最新一份日志」——未选择日志不执行任何生成，返回空值由调用方拦截并提示「未选择日志」
+    return { ok: true, value: '' }
   }
 
   async function openLearningToolShell() {
@@ -5280,13 +5425,20 @@
           } catch (e) { toast(String(e && e.message ? e.message : e), { kind: 'warn' }) }
         })
         acts.appendChild(open)
-        if (/^html?$/i.test(String(msg.format || ''))) {
-          const pv = el('button', 'btn', '预览'); pv.type = 'button'
+        // v1.17.2：所有产物统一为眼睛图标「打开产物」，一律调用系统默认程序（HTML 不再在应用内预览）
+        {
+          const pv = el('button', 'btn', '打开产物'); pv.type = 'button'
+          pv.title = '打开产物'
           pv.addEventListener('click', async () => {
             try {
-              const r = await api.expert.preview({ path: msg.path })
-              if (r && r.ok === false) toast(expertErrText(r.error), { kind: 'warn' })
-            } catch (e) { toast(String(e && e.message ? e.message : e), { kind: 'warn' }) }
+              // v1.17.2（复查中#13）：优先走 expert.open（校验导出目录），失败（如旧卡路径在导出目录外）回退 shell.openPath 系统默认程序打开
+              let r = null
+              if (api && api.expert && typeof api.expert.open === 'function') r = await api.expert.open({ path: msg.path })
+              if (!r || r.ok === false) {
+                if (api && api.shell && typeof api.shell.openPath === 'function') r = await api.shell.openPath(msg.path)
+              }
+              if (r && r.ok === false) toast('打开失败：' + expertErrText(r.error), { kind: 'warn' })
+            } catch (e) { toast('打开失败：' + String(e && e.message ? e.message : e), { kind: 'warn' }) }
           })
           acts.appendChild(pv)
         }
@@ -6217,6 +6369,7 @@
     /^检查日志全文内容合规性/, /^查证到\s*\d+\s*处错误/, /^修正未能应用/, /^联网核对完成/, /^AI 正在核验/, /^AI 已确认/,
     /^已自动修正/, /^日志已保存到/, /^联网核对跳过/, /^正在生成 Total\.md 索引摘要/, /^已写入 Total\.md/, /^索引摘要未生成/,
     /^Total\.md 索引写入失败/, /^正在总结日志内容进行文档重命名/, /^AI 修正完成/, /^AI 修正失败/, /^转写成功，AI 修正失败/,
+    /^AI 已重命名日志：/, /^AI 命名失败，保留原文件名/, /^离线模式：仅纯引擎转写/, /^AI 修正失败，保留原文件名/,
     /^转写完成：/,
     // 第102轮（prompt-100 §1.1）：补全新版真实文案（消除 rank=999 漏项/乱序）
     /^批量转写：共\s*\d+\s*个文件/, /^正在转写第\s*\d+\s*\/\s*\d+\s*个/, /^转码\s*\d+\s*·\s*已完成\s*\d+\s*\/\s*\d+/,
@@ -6231,29 +6384,121 @@
   }
   // 终态行（日志保存成功/完整路径、取消、失败）永远排在卡片最末
   const MEDIA_FINAL_STEP_RE = /^(日志保存成功|日志已保存到|转写完成\s*[：·].*日志|转写成功，AI 修正失败|已取消转写任务|转写失败[：:]|已暂停任务|任务已暂停)/
-  function mediaStepRank(s) {
-    const rawT = String((s && s.text) || '')
-    const t = rawT.trim()
-    if (MEDIA_FINAL_STEP_RE.test(t)) return 100000
-    const norm = mediaStepNormText(t)
-    for (let i = 0; i < MEDIA_STEP_ORDER.length; i++) {
-      if (MEDIA_STEP_ORDER[i].test(t) || (norm !== t && MEDIA_STEP_ORDER[i].test(norm))) return i
-    }
-    if (t && !_mediaStepWarned.has(t)) {
-      _mediaStepWarned.add(t)
-      try { if (api && typeof api.log === 'function') api.log('[step-order] 未登记步骤（rank=999）: ' + t.slice(0, 160)) } catch {}
-    }
-    return 999
+  // ===== v1.17.2：转码日志卡三段（阶段一 下载/视频选取 · 阶段二 引擎/抽帧识别 · 阶段三 AI 入场修正日志）=====
+  const MEDIA_STAGE_TITLES = { 1: '阶段一 · 下载/视频选取', 2: '阶段二 · 引擎/抽帧识别', 3: '阶段三 · AI 入场修正日志' }
+  const MEDIA_STAGE_LIMIT = 10
+  // 终态行/失败行：永远归入阶段三尾部（不参与阶段归属推断）
+  function mediaIsTailLine(text) {
+    const t = String(text || '').trim()
+    if (MEDIA_FINAL_STEP_RE.test(t)) return true
+    if (/^(转写失败[：:]|失败[：:]|已取消转写任务|已暂停任务|任务已暂停|扩展转码｜完成|job-failed|job-canceled|pipeline-job-failed|pipeline-job-canceled)/.test(t)) return true
+    if (/：失败/.test(t)) return true
+    return false
   }
-  function mediaStepGroup(text, prevGroup) {
-    const t = mediaStepNormText(text)
-    const isTerminal = /^(转写失败|失败[：:]|已取消|取消|canceled|job-failed|错误)|^\[transcribe\]\s*注意｜/.test(t) || /失败[：:]|：失败|未能/.test(t)
-    if (isTerminal) return prevGroup || 1
-    if (/^(开始转成文字|开始转写|开始批量转写|正在转写|已选择|批量转写：|正在转写第|正在处理第|转码\s*\d+\s*·|转码中|读取进度|转码前|开始转码|网址转写：|扩展请求抓取|扩展下载|扩展解析|页面读取|页面扫描|媒体下载|正在解析网址|下载中|下载完成|已下载待转写|文字稿｜本地已有|复用已缓存|直播流|正在下载视频画面轨|画面轨|音画|获取到本地视频路径)/.test(t)) return 1
-    if (/^(AI 裁定|正在 AI 修正|AI 修正|AI 修正完成|AI 修正失败|本地检测到|后置阶段|正在从视频画面|画面|正在对照逐帧|\[vision-understand\]|已整理画面理解|正在通读日志|已识别到|正在联网查证|已核对|检查日志|查证到|修正未能|联网核对|AI 正在核验|AI 已确认|已自动修正|日志已保存|Total\.md|正在生成 Total|已写入 Total|索引摘要|正在总结日志|转写成功|已保存\s*\d+\s*篇日志|扩展 AI 修正)/.test(t)) return 3
-    if (/^(探测|\[probe\]|\[transcribe\]|\[vframe\]|正在转写音频|转写完成|转写可信度|转写特征|语气词|已精炼|精炼|文字稿已落盘|写入媒体日志|正在写入课程日志|转写稿已保存|转码已完成|扩展任务完成|扩展转写|网址转写完成|transcode|pipeline-)/.test(t)) return 2
-    return prevGroup || 1
+  // 日志 → 阶段归属（1/2/3；0=未登记，由调用方按「前一条已知阶段」兜底）
+  function mediaStageOf(text, key) {
+    const t = mediaStepNormText(String(text || ''))
+    const k = String(key || '')
+    if (!t) return 0
+    if (/^pipeline-(ai|verify|offline|proofread)/.test(k)) return 3
+    if (/^pipeline-(transcode|transcribe)/.test(k)) return 2
+    if (/^pipeline-(download|queued)/.test(k)) return 1
+    // 阶段三（AI 入场）：AI 修正/核对/裁定/命名/Total/画面理解/日志保存/终态
+    if (/^(AI 裁定|AI 已重命名日志|AI 命名失败|AI 修正失败，保留原文件名|离线模式：仅纯引擎转写|正在 AI 修正|AI 修正|AI 修正完成|AI 修正失败|本地检测到|后置阶段|正在从视频画面|画面|正在对照逐帧|\[vision-understand\]|已整理画面理解|正在通读日志|已识别到|正在联网查证|已核对|检查日志|查证到|修正未能|联网核对|AI 正在核验|AI 已确认|已自动修正|日志已保存|Total\.md|正在生成 Total|已写入 Total|索引摘要|正在总结日志|转写成功|已保存\s*\d+\s*篇日志|扩展 AI 修正|ai-start|ai-done)/.test(t)) return 3
+    // 阶段二（引擎/抽帧识别）；注意 mediaStepNormText 已剥掉行首的 [transcribe]/[vframe]/[probe] 标签，这里按剥后文本匹配
+    if (/^(探测|转成文字中|加速档位|SenseVoice｜|常驻模式|常驻就绪|音频\s*[\d.]+s|正在转写音频|转写完成｜|转写完成\||转写完成\s*·|转写可信度|转写特征|语气词|已精炼|精炼|文字稿已落盘|写入媒体日志|正在写入课程日志|转写稿已保存|转码已完成|扩展任务完成|扩展转写|网址转写完成|抽帧|画面识别|transcode|pipeline-transcode)/.test(t)) return 2
+    // 阶段一（下载/视频选取）
+    if (/^(开始转成文字|开始转写|开始批量转写|正在转写第|正在转写\s*\d+\s*个文件|正在转写[：:]|已选择|批量转写：|正在处理第|转码\s*\d+\s*·|转码已完成|转码中|读取进度|转码前|开始转码|网址转写：|扩展请求抓取|扩展下载|扩展解析|页面读取|页面扫描|页面就绪|定位中|章节｜|课程｜|课程名|媒体下载|正在解析网址|下载中|下载完成|已下载待转写|文字稿｜本地已有|复用已缓存|直播流|正在下载视频画面轨|画面轨|音画|获取到本地视频路径|视频名：|download-start|download-done)/.test(t)) return 1
+    return 0
   }
+  // 汇总：同族折叠（保留最后一次）后，严格按到达顺序（seq=i）堆叠，不再按 rank 回插中间
+  function mediaBuildStageModel(m) {
+    const raw = Array.isArray(m && m.steps) ? m.steps : []
+    const items = []
+    for (let i = 0; i < raw.length; i++) {
+      const s = raw[i]
+      if (!s) continue
+      const text = String(s.text || '').trim()
+      if (!text) continue
+      items.push({ s, text, i })
+    }
+    const groups = new Map()
+    for (const it of items) {
+      const key0 = String(it.s.key || '')
+      const fam = mediaProgressFamily(key0, it.text)
+      const gkey = fam ? ('fam:' + fam) : ('txt:' + it.text)
+      let g = groups.get(gkey)
+      if (!g) { g = { fam, key: gkey, list: [] }; groups.set(gkey, g) }
+      g.list.push(it)
+    }
+    const uniq = []
+    for (const g of groups.values()) {
+      const last = g.list[g.list.length - 1]
+      const text = g.fam ? mediaFamilyDisplay(g.fam, g.list) : last.text
+      uniq.push({ it: last, text, family: g.fam, count: g.list.length })
+    }
+    uniq.sort((a, b) => a.it.i - b.it.i)
+    const stageLines = { 1: [], 2: [], 3: [] }
+    const tail = []
+    let prevStage = 1
+    for (const x of uniq) {
+      const sObj = Object.assign({}, x.it.s, { text: x.text })
+      const isTail = mediaIsTailLine(x.text)
+      let st = mediaStageOf(x.text, sObj.key)
+      if (isTail) st = 3
+      else if (!st) st = prevStage
+      else prevStage = st
+      const line = Object.assign({}, sObj, { _group: st, _stage: st, _family: x.family || '', _seq: x.it.i })
+      if (isTail) tail.push(line)
+      stageLines[st].push(line)
+    }
+    const stages = [1, 2, 3].map((st) => ({ stage: st, title: MEDIA_STAGE_TITLES[st], lines: stageLines[st] }))
+    return { stages, tail, flat: uniq }
+  }
+  // 状态指示灯：idle=无日志 · running=闪烁（有进行中行）· done=常亮（该阶段全部完成）· failed=红灯常亮（失败/取消）
+  function mediaStageLamps(model, m) {
+    const lamps = model.stages.map((st) => {
+      if (!st.lines.length) return 'idle'
+      if (st.lines.some((l) => l.running)) return 'running'
+      return 'done'
+    })
+    const hasErr = Boolean(m && m.error) || model.stages.some((st) => st.lines.some((l) => l.kind === 'err' || (mediaIsTailLine(l.text) && /失败|取消|暂停/.test(l.text))))
+    if (hasErr) {
+      for (let i = lamps.length - 1; i >= 0; i--) {
+        if (lamps[i] === 'idle') continue
+        if (lamps[i] !== 'running') lamps[i] = 'failed'
+        break
+      }
+    }
+    return lamps
+  }
+  // 滚动交接判据：阶段自身还能在该方向滚动 → stage；否则（无溢出/已到边界）→ page
+  function resolveWheelOwner(o) {
+    const x = o && typeof o === 'object' ? o : {}
+    if (!x.hasOverflow) return 'page'
+    const top = Number(x.scrollTop) || 0
+    const max = Math.max(0, (Number(x.scrollHeight) || 0) - (Number(x.clientHeight) || 0))
+    const dy = Number(x.deltaY) || 0
+    if (dy > 0) return top < max - 0.5 ? 'stage' : 'page'
+    if (dy < 0) return top > 0.5 ? 'stage' : 'page'
+    return 'page'
+  }
+  function mediaStageLineEl(s, now) {
+    const isRun = !!s.running
+    const line = el('div', 'media-step-line' + (s.kind === 'err' ? ' err' : isRun ? ' running' : ''))
+    line.dataset.group = String(s._group || 1)
+    if (s._family) line.dataset.family = String(s._family)
+    line.appendChild(el('span', 'media-step-mark'))
+    line.appendChild(el('span', 'media-step-text', String(s.text || '')))
+    if (isRun) {
+      const st = Number(s.startedAt) > 0 ? Number(s.startedAt) : now
+      const tm = el('span', 'media-step-timer', '已等待 ' + fmtElapsed(now - st))
+      tm.dataset.start = String(st)
+      line.appendChild(tm)
+    }
+    return line
+  }
+  // 兼容旧调用：返回按到达顺序排列的扁平步骤（带 _stage）
   // 第104轮（v1.15.6 §12/§15）：进度族识别 + 批量队列事件堆叠（同类/同进度只占一行，文本就地更新）
   const BATCH_STAGE_TYPES = new Set(['download-start', 'download-done', 'transcode-start', 'transcode-done', 'ai-start', 'ai-done', 'job-failed', 'job-canceled'])
   function mediaProgressFamily(key, text) {
@@ -6293,49 +6538,45 @@
       default: return String((last && last.text) || '')
     }
   }
+  // 兼容旧调用：返回按到达顺序排列的扁平步骤（带 _stage）
   function mediaStepsForDisplay(m) {
-    const raw = Array.isArray(m && m.steps) ? m.steps : []
-    const items = []
-    for (let i = 0; i < raw.length; i++) {
-      const s = raw[i]
-      if (!s) continue
-      const text = String(s.text || '').trim()
-      if (!text) continue
-      items.push({ s, text, i })
-    }
-    const groupByText = new Map()
-    let prevGroup = 1
-    for (const it of items) {
-      const g = mediaStepGroup(it.text, prevGroup)
-      groupByText.set(it.text, g)
-      prevGroup = g
-    }
-    // 同族折叠：进度型（AI 裁定 x/y、已核对 x/y 批…）与同类批量事件（download-start…）只保留最后一次，批量行汇总次数
-    const groups = new Map()
-    for (const it of items) {
-      const key0 = String(it.s.key || '')
-      const fam = mediaProgressFamily(key0, it.text)
-      const gkey = fam ? ('fam:' + fam) : ('txt:' + it.text)
-      let g = groups.get(gkey)
-      if (!g) { g = { fam, key: gkey, list: [] }; groups.set(gkey, g) }
-      g.list.push(it)
-    }
-    const uniq = []
-    for (const g of groups.values()) {
-      const last = g.list[g.list.length - 1]
-      const text = g.fam ? mediaFamilyDisplay(g.fam, g.list) : last.text
-      uniq.push({ it: last, text, family: g.fam, count: g.list.length })
-    }
-    return uniq
-      .map((x) => {
-        const grp = groupByText.get(x.it.text) || groupByText.get(x.text) || mediaStepGroup(x.text, 1)
-        const stepObj = Object.assign({}, x.it.s, { text: x.text })
-        return { it: { s: stepObj, text: x.text, i: x.it.i }, group: grp, rank: mediaStepRank(stepObj), family: x.family, count: x.count }
-      })
-      .sort((a, b) => (a.group - b.group) || (a.rank - b.rank) || (a.it.i - b.it.i))
-      .map((x) => Object.assign({}, x.it.s, { _group: x.group, _family: x.family || '' }))
+    const model = mediaBuildStageModel(m)
+    return model.stages.reduce((acc, st) => acc.concat(st.lines), [])
   }
-
+  // 每阶段最多显示 10 行：>10 行时设 max-height = 前 10 行实测高度，出现阶段内滚动条；≤10 行不产生任何滚动机制
+  function syncMediaStageOverflow(card) {
+    if (!card || typeof card.querySelectorAll !== 'function') return
+    let bodies = []
+    try { bodies = card.querySelectorAll('.media-stage-body') } catch { bodies = [] }
+    for (const body of bodies) {
+      let lines = []
+      try { lines = body.querySelectorAll ? body.querySelectorAll('.media-step-line') : [] } catch { lines = [] }
+      const n = Number(body.dataset && body.dataset.count) || lines.length
+      const cl = body.classList
+      if (n <= MEDIA_STAGE_LIMIT) {
+        if (cl && typeof cl.remove === 'function') cl.remove('scrollable')
+        body.dataset.scrollable = '0'
+        body.style.maxHeight = ''
+        body.style.overflowY = ''
+        continue
+      }
+      if (cl && typeof cl.add === 'function') cl.add('scrollable')
+      body.dataset.scrollable = '1'
+      body.style.maxHeight = 'none'
+      body.style.overflowY = 'visible'
+      let h = 0
+      try {
+        const first = lines[0], tenth = lines[MEDIA_STAGE_LIMIT - 1]
+        if (first && tenth && typeof first.getBoundingClientRect === 'function') {
+          const r1 = first.getBoundingClientRect(), r10 = tenth.getBoundingClientRect()
+          h = Math.ceil(r10.bottom - r1.top)
+        }
+      } catch {}
+      if (!(h > 0)) h = Math.round(MEDIA_STAGE_LIMIT * 20 + (MEDIA_STAGE_LIMIT - 1) * 6)
+      body.style.maxHeight = (h + 2) + 'px'
+      body.style.overflowY = 'auto'
+    }
+  }
   let _mediaElapsedTimer = 0
   function mediaElapsedTick() {
     const nodes = document.querySelectorAll('.media-step-timer[data-start]')
@@ -6354,39 +6595,126 @@
     if (_mediaElapsedTimer) { clearInterval(_mediaElapsedTimer); _mediaElapsedTimer = 0 }
   }
 
+  function mediaSourceLabel(source) {
+    const s = String(source || '').toLowerCase()
+    if (s === 'ext') return '扩展下载（浏览器扩展）'
+    if (s === 'ext-page') return '扩展抓取（浏览器扩展）'
+    if (s === 'capture') return '应用内抓取'
+    if (s === 'url') return '网址转写'
+    if (s === 'batch') return '批量转写'
+    if (s === 'local' || s === 'media') return '导入视频/音频'
+    return ''
+  }
   function renderMediaSteps(m) {
     const card = el('div', 'media-steps')
-    const steps = mediaStepsForDisplay(m)
+    // 2026-12-26 修复（图1 bug）：转码日志卡头部显示视频名 + 任务来源
+    const cardTitle = String((m && (m.title || m.file)) || '').trim()
+    const cardSource = mediaSourceLabel(m && m.source)
+    if (cardTitle || cardSource) {
+      const head = el('div', 'media-card-head')
+      if (cardTitle) head.appendChild(el('span', 'media-card-title', `${m && m.mediaKind === 'audio' ? '音频' : '视频'}：${cardTitle}`))
+      if (cardSource) head.appendChild(el('span', 'media-card-from', `来源：${cardSource}`))
+      card.appendChild(head)
+    }
+    const model = mediaBuildStageModel(m)
+    const lamps = mediaStageLamps(model, m)
     let hasRunning = false
     const now = Date.now()
-    for (const s of steps) {
-      if (!s) continue
-      const isRun = !!s.running
-      if (isRun) hasRunning = true
-      const line = el('div', 'media-step-line' + (s.kind === 'err' ? ' err' : isRun ? ' running' : ''))
-      line.dataset.group = String(s._group || 1)
-      if (s._family) line.dataset.family = String(s._family)
-      line.appendChild(el('span', 'media-step-mark'))
-      line.appendChild(el('span', 'media-step-text', String(s.text || '')))
-      if (isRun) {
-        const st = Number(s.startedAt) > 0 ? Number(s.startedAt) : now
-        const tm = el('span', 'media-step-timer', '已等待 ' + fmtElapsed(now - st))
-        tm.dataset.start = String(st)
-        line.appendChild(tm)
+    const savedScroll = (m && m._stageScroll && typeof m._stageScroll === 'object') ? m._stageScroll : {}
+    model.stages.forEach((st, si) => {
+      if (!st.lines.length) return
+      const sec = el('div', 'media-stage')
+      sec.dataset.stage = String(st.stage)
+      sec.dataset.status = lamps[si]
+      const head = el('div', 'media-stage-head')
+      const lamp = el('span', 'media-stage-lamp ' + lamps[si])
+      lamp.dataset.lamp = lamps[si]
+      try { lamp.setAttribute('aria-label', lamps[si] === 'running' ? '进行中' : lamps[si] === 'done' ? '已完成' : lamps[si] === 'failed' ? '失败' : '未开始') } catch {}
+      head.appendChild(lamp)
+      head.appendChild(el('span', 'media-stage-title', st.title))
+      head.appendChild(el('span', 'media-stage-count', String(st.lines.length)))
+      sec.appendChild(head)
+      const body = el('div', 'media-stage-body')
+      body.dataset.stage = String(st.stage)
+      body.dataset.count = String(st.lines.length)
+      body.dataset.scrollable = '0'
+      const stageRunning = st.lines.some((l) => l.running)
+      if (stageRunning) body.dataset.hasRunning = '1'
+      for (const s of st.lines) {
+        if (s.running) hasRunning = true
+        body.appendChild(mediaStageLineEl(s, now))
       }
-      card.appendChild(line)
-    }
-    if (m.content) card.appendChild(el('div', 'media-step-text', String(m.content)))
-    if (m.error) card.appendChild(el('div', 'media-step-line err', String(m.error)))
+      if (typeof body.addEventListener === 'function') {
+        body.addEventListener('scroll', () => {
+          try { if (!m._stageScroll) m._stageScroll = {}; m._stageScroll[st.stage] = body.scrollTop } catch {}
+        }, { passive: true })
+        // 滚动交接：指针在该阶段上 → 阶段内未到边界时由阶段滚动；到边界/无溢出 → 交给总页面；指针移到其它阶段 → 该阶段自己的监听接管
+        body.addEventListener('wheel', (e) => {
+          const hasOverflow = body.scrollHeight - body.clientHeight > 1
+          const owner = resolveWheelOwner({ hasOverflow, scrollTop: body.scrollTop, scrollHeight: body.scrollHeight, clientHeight: body.clientHeight, deltaY: e.deltaY })
+          if (owner === 'stage') {
+            e.preventDefault()
+            e.stopPropagation()
+            body.scrollTop += e.deltaY
+          } else {
+            e.preventDefault()
+            try { const sc = document.getElementById('scroll'); if (sc) sc.scrollTop += e.deltaY } catch {}
+          }
+        }, { passive: false })
+        body.addEventListener('keydown', (e) => {
+          if (!(body.classList && body.classList.contains('scrollable'))) return
+          const k = e.key
+          let dir = 0, stepPx = 0
+          if (k === 'ArrowDown') { dir = 1; stepPx = 40 }
+          else if (k === 'ArrowUp') { dir = -1; stepPx = -40 }
+          else if (k === 'PageDown') { dir = 1; stepPx = Math.max(40, Math.round(body.clientHeight * 0.9)) }
+          else if (k === 'PageUp') { dir = -1; stepPx = -Math.max(40, Math.round(body.clientHeight * 0.9)) }
+          else if (k === 'End') { dir = 1; stepPx = body.scrollHeight }
+          else if (k === 'Home') { dir = -1; stepPx = -body.scrollHeight }
+          else return
+          const owner = resolveWheelOwner({ hasOverflow: true, scrollTop: body.scrollTop, scrollHeight: body.scrollHeight, clientHeight: body.clientHeight, deltaY: dir })
+          if (owner === 'stage') { e.preventDefault(); e.stopPropagation(); body.scrollTop += stepPx }
+        })
+      }
+      sec.appendChild(body)
+      card.appendChild(sec)
+    })
+    if (m && m.content) card.appendChild(el('div', 'media-step-text', String(m.content)))
+    if (m && m.error) card.appendChild(el('div', 'media-step-line err', String(m.error)))
     if (hasRunning) {
       ensureMediaElapsedTimer()
-      // 运行中自动滚到底部，保持当前步骤可见
-      requestAnimationFrame(() => {
-        try { if (card.isConnected) card.scrollTop = card.scrollHeight } catch {}
-      })
     } else if (!_mediaCardState.running) {
       stopMediaElapsedTimer()
     }
+    // v1.17.2（复查中#11）：任务仍在运行（_mediaCardState.running）但当前无 running 行时不得误判为终态（否则会把正在查看的日志卡强制拉到底）
+    const finished = !hasRunning && !(_mediaCardState && _mediaCardState.running)
+    try {
+      requestAnimationFrame(() => {
+        try {
+          if (!card.isConnected) return
+          syncMediaStageOverflow(card)
+          const bodies = card.querySelectorAll('.media-stage-body')
+          if (finished) {
+            for (const b of bodies) { b.scrollTop = b.scrollHeight }
+            card.dataset.finished = '1'
+            if (m && !m._latestShown) {
+              m._latestShown = true
+              try { if (!_userPaused && _scrollFollow && typeof scrollToBottom === 'function') scrollToBottom() } catch {}
+            }
+          } else {
+            for (const b of bodies) {
+              const stg = Number(b.dataset.stage) || 0
+              if (b.dataset.hasRunning === '1') b.scrollTop = b.scrollHeight
+              else if (stg && savedScroll[stg]) b.scrollTop = savedScroll[stg]
+            }
+          }
+          if (!window.__sbMediaResizeBound) {
+            window.__sbMediaResizeBound = true
+            window.addEventListener('resize', () => { try { document.querySelectorAll('.media-steps').forEach((c) => syncMediaStageOverflow(c)) } catch {} })
+          }
+        } catch {}
+      })
+    } catch {}
     return card
   }
 
@@ -7443,20 +7771,19 @@
       name: '教学课件',
       tagline: '把一节课或一个主题，做成零依赖的单文件 HTML 课件',
       kind: 'html',
-      formats: ['html', 'docx', 'xlsx'],
+      formats: ['html', 'docx'],
       defaultFormat: 'html',
       fields: [
-        { key: 'topic', label: '课件主题', required: true, placeholder: '如：机器学习入门' },
-        { key: 'audience', label: '受众', placeholder: '如：本科生 / 高中生 / 零基础转行者' },
-        { key: 'pages', label: '分几页', placeholder: '如：5', type: 'number' },
+        { key: 'topic', label: '内容主题', required: true, placeholder: '如：机器学习入门' },
+        { key: 'audience', label: '受众群体', placeholder: '如：本科生 / 高中生 / 零基础转行者' },
+        { key: 'pages', label: '分页数', placeholder: '如：5', type: 'number' },
         { key: 'source', label: '素材来源（课程日志 / 本地转写）', type: 'log' },
         { key: 'style', label: '配色风格', placeholder: '如：深色 / 浅色 / 米色纸张' },
-        { key: 'outline', label: '必须覆盖的要点（可选）', placeholder: '一行一条，留空则由 AI 自行拟定', type: 'textarea' },
+        { key: 'outline', label: '生成要点(可选)', placeholder: '一行一条', type: 'points' },
         {
-          key: 'format', label: '文件类型', type: 'select',
-          title: '教学课件支持 HTML / Word / Excel；要做 PPTX 演示文稿请用「演示文稿」页签',
-          value: '',
-          options: [['', '自动（默认 HTML 网页）'], ['html', 'HTML 网页'], ['docx', 'Word 文档（.docx）'], ['xlsx', 'Excel 表格（.xlsx）']],
+          key: 'format', label: '文件类型', type: 'select', value: '',
+          title: '教学课件支持 HTML / Word；要做 PPTX 演示文稿请用「演示文稿」页签',
+          options: [['', '自动（默认 HTML 网页）'], ['html', 'HTML 网页'], ['docx', 'Word 文档（.docx）']],
         },
       ],
     },
@@ -7465,7 +7792,7 @@
       name: '演示文稿',
       tagline: '产出真正的 .pptx 演示文稿：16:9 版式由本应用渲染，可直接用 PowerPoint / WPS 打开编辑',
       kind: 'pptx',
-      formats: ['pptx', 'html', 'docx', 'xlsx'],
+      formats: ['pptx', 'html', 'docx'],
       defaultFormat: 'pptx',
       fields: [
         { key: 'topic', label: '演示主题', required: true, placeholder: '如：毕业设计答辩' },
@@ -7473,10 +7800,10 @@
         { key: 'pages', label: '幻灯片页数', placeholder: '如：8', type: 'number' },
         { key: 'source', label: '素材来源（课程日志 / 本地转写）', type: 'log' },
         { key: 'style', label: '视觉风格', placeholder: '如：深色专业 / 明亮简约' },
-        { key: 'outline', label: '必须覆盖的要点（可选）', placeholder: '一行一条', type: 'textarea' },
+        { key: 'outline', label: '生成要点(可选)', placeholder: '一行一条', type: 'points' },
         {
           key: 'format', label: '文件类型', type: 'select', value: '',
-          options: [['', '自动（默认 PPTX 演示文稿）'], ['pptx', 'PPTX 演示文稿'], ['html', 'HTML 网页'], ['docx', 'Word 文档（.docx）'], ['xlsx', 'Excel 表格（.xlsx）']],
+          options: [['', '自动（默认 PPTX 演示文稿）'], ['pptx', 'PPTX 演示文稿'], ['html', 'HTML 网页'], ['docx', 'Word 文档（.docx）']],
         },
       ],
     },
@@ -7485,7 +7812,7 @@
       name: '学术研究',
       tagline: '就一个研究问题产出结构化调研报告（背景/现状/分歧/结论）',
       kind: 'html',
-      formats: ['html', 'docx', 'xlsx'],
+      formats: ['html', 'docx'],
       defaultFormat: 'html',
       fields: [
         { key: 'topic', label: '研究问题', required: true, placeholder: '如：大模型在 K12 教育中的应用边界' },
@@ -7493,11 +7820,11 @@
         { key: 'pages', label: '章节数', placeholder: '如：4', type: 'number' },
         { key: 'source', label: '素材来源（课程日志 / 本地转写）', type: 'log' },
         { key: 'style', label: '配色风格', placeholder: '如：浅色 / 深色' },
-        { key: 'outline', label: '必须覆盖的要点（可选）', placeholder: '一行一条', type: 'textarea' },
+        { key: 'outline', label: '生成要点(可选)', placeholder: '一行一条', type: 'points' },
         {
           key: 'format', label: '文件类型', type: 'select', value: '',
-          title: '学术研究支持 HTML / Word / Excel；要做 PPTX 演示文稿请用「演示文稿」页签',
-          options: [['', '自动（默认 HTML 网页）'], ['html', 'HTML 网页'], ['docx', 'Word 文档（.docx）'], ['xlsx', 'Excel 表格（.xlsx）']],
+          title: '学术研究支持 HTML / Word；要做 PPTX 演示文稿请用「演示文稿」页签',
+          options: [['', '自动（默认 HTML 网页）'], ['html', 'HTML 网页'], ['docx', 'Word 文档（.docx）']],
         },
       ],
     },
@@ -7506,7 +7833,7 @@
       name: '论文写作',
       tagline: '支持教练/反馈模式与初稿模式：给结构、论证地图与证据栏；初稿模式须确认并显著标注 AI 生成',
       kind: 'html',
-      formats: ['html', 'docx', 'xlsx'],
+      formats: ['html', 'docx'],
       defaultFormat: 'html',
       fields: [
         { key: 'topic', label: '论文题目 / 方向', required: true, placeholder: '如：面向本科生的在线学习行为分析' },
@@ -7514,11 +7841,11 @@
         { key: 'pages', label: '章节数', placeholder: '如：5', type: 'number' },
         { key: 'source', label: '素材来源（课程日志 / 本地转写）', type: 'log' },
         { key: 'style', label: '配色风格', placeholder: '如：浅色学术' },
-        { key: 'outline', label: '已定下的要点（可选）', placeholder: '一行一条', type: 'textarea' },
+        { key: 'outline', label: '生成要点(可选)', placeholder: '一行一条', type: 'points' },
         {
           key: 'format', label: '文件类型', type: 'select', value: '',
-          title: '论文写作支持 HTML / Word / Excel；要做 PPTX 演示文稿请用「演示文稿」页签',
-          options: [['', '自动（默认 HTML 网页）'], ['html', 'HTML 网页'], ['docx', 'Word 文档（.docx）'], ['xlsx', 'Excel 表格（.xlsx）']],
+          title: '论文写作支持 HTML / Word；要做 PPTX 演示文稿请用「演示文稿」页签',
+          options: [['', '自动（默认 HTML 网页）'], ['html', 'HTML 网页'], ['docx', 'Word 文档（.docx）']],
         },
       ],
     },
@@ -7700,6 +8027,7 @@
     if (/^接口返回 4\d\d/.test(c)) return '模型接口拒绝了这次请求：请检查设置里的模型名与额度'
     const exact = {
       'no-topic': '请先填主题',
+      'no-source-log': '未选择日志：请先在上方「素材来源」选择一篇课程日志后再生成',
       'no-html': '模型这次没有产出完整的正文内容（交付物未生成），可以再点一次生成',
       'no-deck': '模型这次没吐出合法的分页稿（JSON），可以再点一次生成',
       'empty-deck': '分页稿里一页都没有，请把主题写具体一点再试',
@@ -7717,7 +8045,7 @@
       'material-required': '需要具体的视频/作品素材，但未选择课程日志；本次未调用 AI，也未生成文档',
       'material-mismatch': '题目与所选素材明显无关；本次未调用 AI，也未生成文档',
       'not-found': '产物文件不存在，可能已被移动或删除',
-      'not-html': '只能预览 HTML 产物',
+      'not-html': '只能打开 HTML 产物',
       'preview-closed': '预览窗口已关闭，请再点一次',
     }
     if (exact[c]) return exact[c]
@@ -9867,6 +10195,8 @@
     form.textContent = ''
     if (sourceBar) sourceBar.hidden = true
     const fields = Array.isArray(def.fields) ? def.fields : []
+    // v1.17.2（按用户 03:05 修正）：恢复四专家表单原设计（原 grid 多列布局、原字段顺序与字号）；仅「生成要点」改为动态 + 行
+    form.classList.remove('is-stack')
     let idx = 0
     for (const f of fields) {
       if (!f || !f.key) continue
@@ -9876,10 +10206,55 @@
         sourceSelect.textContent = ''
         const first = document.createElement('option')
         first.value = ''
-        first.textContent = f.placeholder || '不指定素材（由 AI 按主题拟大纲，内容会比较空泛）'
+        // v1.17.2（按用户 03:05 修正）：未选择日志时选择框显示「未选择日志」占位提示，提醒用户尚未选择；未选日志时拦截生成
+        first.textContent = '未选择日志'
         sourceSelect.appendChild(first)
+        sourceSelect.classList.add('is-empty')
+        sourceSelect.addEventListener('change', () => { try { sourceSelect.classList.toggle('is-empty', !sourceSelect.value) } catch {} })
         sourceBar.hidden = false
         fillSourceOptions(sourceSelect, def.id)
+        continue
+      }
+      if (f.type === 'points') {
+        // v1.17.2：生成要点(可选) 动态行——初始 0 行，只显示「+」按钮；每点一次新增一行单行输入框（行尾删除按钮），多行依次堆叠
+        const wrapP = el('div', 'field full expert-points-field')
+        const labP = document.createElement('label')
+        labP.className = 'expert-points-label'
+        labP.textContent = f.label || '生成要点(可选)'
+        wrapP.appendChild(labP)
+        const pointsBox = el('div', 'expert-points')
+        pointsBox.dataset.fieldKey = f.key
+        pointsBox.dataset.pointsFor = String(def.id || '')
+        const rows = el('div', 'ep-rows')
+        pointsBox.appendChild(rows)
+        const addBtn = el('button', 'ep-add', '+')
+        addBtn.type = 'button'
+        addBtn.id = `expert-points-add-${String(def.id || 'x')}`
+        addBtn.title = '添加一条要点'
+        addBtn.setAttribute('aria-label', '添加一条要点')
+        const addPointRow = () => {
+          const row = el('div', 'ep-row')
+          const inp = document.createElement('input')
+          inp.type = 'text'
+          inp.className = 'ep-input'
+          inp.maxLength = 200
+          inp.placeholder = f.placeholder || '一行一条'
+          inp.dataset.fieldKey = f.key
+          inp.dataset.pointsInput = '1'
+          const del = el('button', 'ep-row-del', '×')
+          del.type = 'button'
+          del.title = '删除此条要点'
+          del.setAttribute('aria-label', '删除此条要点')
+          del.addEventListener('click', () => { try { row.remove() } catch { rows.removeChild(row) } })
+          row.appendChild(inp)
+          row.appendChild(del)
+          rows.appendChild(row)
+          try { inp.focus() } catch {}
+        }
+        addBtn.addEventListener('click', addPointRow)
+        pointsBox.appendChild(addBtn)
+        wrapP.appendChild(pointsBox)
+        form.appendChild(wrapP)
         continue
       }
       const wrap = el('div', `field${f.type === 'textarea' || f.full ? ' full' : ''}`)
@@ -9934,6 +10309,12 @@
     for (const ctrl of scope.querySelectorAll('[data-field-key]')) {
       const k = ctrl.dataset.fieldKey
       if (!k) continue
+      if (ctrl.dataset && ctrl.dataset.pointsFor !== undefined) {
+        // v1.17.2：动态要点行 → 按 DOM 顺序以换行拼回 outline 字符串（保持 core/expert.js 契约不变）
+        const vals = Array.from(ctrl.querySelectorAll('.ep-input')).map((inp) => String(inp.value === undefined || inp.value === null ? '' : inp.value).trim()).filter(Boolean)
+        if (vals.length) out[k] = vals.join('\n')
+        continue
+      }
       const v = String(ctrl.value === undefined || ctrl.value === null ? '' : ctrl.value).trim()
       if (v) out[k] = v
     }
@@ -10006,6 +10387,7 @@
     if (select.childNodes.length <= 1) {
       select.title = '还没有可用的课程日志、本地转写或电子书。用底部「导入视频」导入视频、抓课程日志，或在「书籍检索」导入本地书。'
     }
+    try { select.classList.toggle('is-empty', !select.value) } catch {}
   }
 
   function setExpertHint(text) {
@@ -10084,6 +10466,13 @@
   async function runExpertTask() {
     const x = expertState.current
     if (!x) return
+    // v1.17.2：未选择日志素材时不执行任何生成（不建任务、不调 AI、不写文件），报错指向未选择日志
+    const srcSel = document.getElementById('expert-source-select')
+    if (srcSel && !String(srcSel.value || '').trim()) {
+      setExpertHint('未选择日志：请先在上方「素材来源」选择一篇课程日志后再生成')
+      try { toast('未选择日志：请先选择一篇课程日志后再生成', { kind: 'warn' }) } catch {}
+      return { ok: false, error: 'no-source-log' }
+    }
     if (expertState.busy) {
       const who = expertState.busyExpertName || '另一个任务'
       setExpertHint(`「${who}」正在生成中，同一时间只能跑一条。等它完成或点「取消」后再试。`)
@@ -10276,7 +10665,7 @@
         return
       }
       // 第103轮（§9）：开工前拒绝（material-unreadable / material-required / material-mismatch）展示后端完整说明
-      const hardMsg = (data.error === 'material-unreadable' || data.error === 'material-required' || data.error === 'material-mismatch' || data.error === 'no-html') && data.message ? String(data.message) : ''
+      const hardMsg = (data.error === 'material-unreadable' || data.error === 'material-required' || data.error === 'material-mismatch' || data.error === 'no-html' || data.error === 'no-source-log') && data.message ? String(data.message) : ''
       const msg = hardMsg || expertErrText(data.error)
       const line = el('span', null, '未产出文件：' + msg)
       if (String(data.error || '').length > msg.length) line.title = String(data.error)
@@ -10356,20 +10745,21 @@
         out.appendChild(box)
       }
     } else {
-      const previewBtn = iconBtn('eye', '预览产物', {
+      // v1.17.2：统一为眼睛图标 + 「打开产物」，一律调用系统默认程序打开（HTML 也用本地默认浏览器，不再应用内预览）
+      const openBtnMain = iconBtn('eye', '打开产物', {
         cls: 'icon-btn primary',
         tone: 'primary',
         onClick: async () => {
           try {
-            if (!api || !api.expert || typeof api.expert.preview !== 'function') throw new Error('not-html')
-            const rr = await api.expert.preview({ path: data.path })
-            if (!rr || !rr.ok) alert('预览失败：' + expertErrText(rr && rr.error))
+            if (!api || !api.expert || typeof api.expert.open !== 'function') throw new Error('not-openable')
+            const rr = await api.expert.open({ path: data.path })
+            if (!rr || !rr.ok) alert('打开失败：' + expertErrText(rr && rr.error))
           } catch (err) {
-            alert('预览失败：' + expertErrText(err && err.message ? err.message : err))
+            alert('打开失败：' + expertErrText(err && err.message ? err.message : err))
           }
         },
       })
-      out.appendChild(previewBtn)
+      out.appendChild(openBtnMain)
     }
 
     const locateBtn = iconBtn('folder-open', '在文件管理器中显示', {
@@ -10514,22 +10904,16 @@
     row.appendChild(name)
 
     const btns = el('div', 'expert-art-btns')
-    const openBtn = iconBtn(isOffice ? 'external-link' : 'eye', isOffice ? '打开产物' : '预览产物', {
+    // v1.17.2：归档列表所有产物统一为眼睛图标 + 「打开产物」，直接调用系统默认程序（不再区分 HTML 走应用内预览）
+    const openBtn = iconBtn('eye', '打开产物', {
       cls: 'icon-btn sm',
       onClick: async () => {
         try {
-          if (!api || !api.expert) throw new Error('not-openable')
-          if (isOffice) {
-            if (typeof api.expert.open !== 'function') throw new Error('not-openable')
-            const rr = await api.expert.open({ path: it.path })
-            if (!rr || !rr.ok) alert('打开失败：' + expertErrText(rr && rr.error))
-          } else {
-            if (typeof api.expert.preview !== 'function') throw new Error('not-html')
-            const rr = await api.expert.preview({ path: it.path })
-            if (!rr || !rr.ok) alert('预览失败：' + expertErrText(rr && rr.error))
-          }
+          if (!api || !api.expert || typeof api.expert.open !== 'function') throw new Error('not-openable')
+          const rr = await api.expert.open({ path: it.path })
+          if (!rr || !rr.ok) alert('打开失败：' + expertErrText(rr && rr.error))
         } catch (err) {
-          alert((isOffice ? '打开失败：' : '预览失败：') + expertErrText(err && err.message ? err.message : err))
+          alert('打开失败：' + expertErrText(err && err.message ? err.message : err))
         }
       },
     })
@@ -10697,7 +11081,8 @@
   function outlineErrText(code) {
     const c = String(code === undefined || code === null ? '' : code)
     const map = {
-      'no-file': '还没有选择课程日志',
+      'no-file': '未选择日志：请先选择一篇课程日志后再生成',
+      'no-source-log': '未选择日志：请先在上方下拉框选择一篇课程日志后再生成',
       'bad-file': '只能选择本机课程日志或本地转写',
       'outside-notes': '只能读取本机课程日志目录里的文件',
       'log-not-found': '课程日志不存在或已被移动',
@@ -10753,8 +11138,10 @@
     _outlineSourceMeta = new Map()
     const auto = document.createElement('option')
     auto.value = ''
-    auto.textContent = '自动选择（按问题检索全部日志）'
+    // v1.17.2（按用户 03:05 修正）：未选择日志时下拉框显示「未选择日志」占位提示；未选日志时拦截生成并提示先选择日志
+    auto.textContent = '未选择日志'
     sel.appendChild(auto)
+    if (sel.dataset.emptyBound !== '1') { sel.dataset.emptyBound = '1'; sel.addEventListener('change', () => { try { sel.classList.toggle('is-empty', !sel.value) } catch {} }) }
     const courses = logs.filter((l) => l && l.file)
     for (const l of courses) {
       _outlineSourceMeta.set(l.file, {
@@ -10794,7 +11181,8 @@
     try { void ensureOutlinePromptVer() } catch {}
     const values = Array.from(sel.options).map((o) => o.value)
     if (prev && values.includes(prev)) sel.value = prev
-    else if (courses.length) sel.value = courses[0].file || ''
+    else sel.value = '' // v1.17.2：不再默认选中第一篇；未选择日志前保持空值，生成会被拦截
+    try { sel.classList.toggle('is-empty', !sel.value) } catch {}
   }
   window.fillOutlineSources = fillOutlineSources
 
@@ -10890,8 +11278,8 @@
     const ext = `${extColorKey(s.extColor)}:${extFontKey(s.extFont)}:${extSizeKey(s.extFontSize)}`
     const src = outlineSourceTag(file || _outlineFile)
     return [
-      // s25：节点最大宽度随字号同步放宽（修复 40px 时只长高不横向展开），旧位图缓存自动重绘
-      'v' + ver, 's25', mode, theme, String(s.model || '').trim().slice(0, 24), ext,
+      // s27（v1.17.2）：节点文本左对齐 + 同分支末级要点按字数均值进一取整等宽 + 扩展要点星芒图标 UI，旧位图缓存自动重绘
+      'v' + ver, 's27', mode, theme, String(s.model || '').trim().slice(0, 24), ext,
       look, font, size + 'px', src, base,
     ].join('__').replace(/[\\/:*?"<>|]/g, '_').slice(0, 170)
   }
@@ -11156,6 +11544,8 @@
   function rasterZoom(k2, cx, cy) {
     const r = _raster
     if (!r) return
+    // 用户主动缩放/点击适宽时中断正在进行的适宽展开动画，避免动画把缩放拉回旧目标
+    try { outlineFitCancel() } catch {}
     const L = rasterLayout()
     if (!L || !L.measurable) return
     const k = Math.min(RASTER_MAX_K, Math.max(RASTER_MIN_K, Number(k2) || r.k))
@@ -11177,6 +11567,7 @@
   function rasterFit() {
     const r = _raster
     if (!r) return
+    try { outlineFitCancel() } catch {}
     r.fitK = rasterComputeFitK()
     rasterZoom(r.fitK)
   }
@@ -11193,6 +11584,88 @@
     r.tx = L.cw / 2 - rx * L.ww
     r.ty = L.ch / 2 - ry * L.hh
     clampRaster()
+  }
+
+  // v1.17.2：「适应画布宽度」原位丝滑展开——rAF 插值缩放（约 320ms easeOutCubic），以当前视口中心为锚点把图像平滑过渡到适应画布宽度的目标缩放/位置。
+  // 位图模式：动画直接改 _raster.k/tx/ty 并 applyRaster；DOM/markmap 兜底模式：按当前值插值 setOutlineZoom。可被用户后续缩放/拖拽/重新渲染中断（每次调用递增 token）。
+  let _outlineFitAnim = { token: 0, raf: 0 }
+  function outlineFitCancel() {
+    _outlineFitAnim.token++
+    if (_outlineFitAnim.raf) { try { cancelAnimationFrame(_outlineFitAnim.raf) } catch {} _outlineFitAnim.raf = 0 }
+    // 动画中途被用户操作打断：还原位图 transform-origin，后续 applyRaster 会重写宽高与 transform
+    try { if (_raster && _raster.img) _raster.img.style.transformOrigin = '' } catch {}
+  }
+  function animateOutlineFit(durationMs) {
+    outlineFitCancel()
+    const token = _outlineFitAnim.token
+    const dur = Math.max(0, Number(durationMs) || 320)
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const ease = (t) => 1 - Math.pow(1 - t, 3)
+    if (_raster) {
+      const r = _raster
+      const L = rasterLayout()
+      if (!L || !L.measurable) { rasterFit(); return }
+      r.fitK = rasterComputeFitK()
+      const targetK = r.fitK
+      if (reduce || dur === 0) { rasterFit(); return }
+      const fromK = r.k, fromTx = r.tx, fromTy = r.ty
+      const ax = L.cw / 2, ay = L.ch / 2
+      const ux = (ax - fromTx) / fromK, uy = (ay - fromTy) / fromK
+      let targetTx = ax - ux * targetK, targetTy = ay - uy * targetK
+      // 目标位置按目标缩放夹取到合法平移范围
+      const ww = r.nw * targetK, hh = r.nh * targetK
+      const minTx = ww <= L.cw ? (L.cw - ww) / 2 : L.cw - ww, maxTx = ww <= L.cw ? (L.cw - ww) / 2 : 0
+      const minTy = hh <= L.ch ? (L.ch - hh) / 2 : L.ch - hh, maxTy = hh <= L.ch ? (L.ch - hh) / 2 : 0
+      targetTx = Math.min(maxTx, Math.max(minTx, targetTx)); targetTy = Math.min(maxTy, Math.max(minTy, targetTy))
+      // 原位展开动画：动画期间固定位图基准尺寸（起始缩放），只用 transform(translate + scale) 插值——只走合成层，不逐帧改宽高触发大图重排，保证丝滑
+      r.img.style.width = Math.round(r.nw * fromK) + 'px'
+      r.img.style.height = Math.round(r.nh * fromK) + 'px'
+      r.img.style.transformOrigin = '0 0'
+      const t0 = performance.now()
+      const zvEl = document.getElementById('zoom-val')
+      const step = (now) => {
+        if (_outlineFitAnim.token !== token || _raster !== r) return
+        const t = Math.min(1, Math.max(0, (now - t0) / dur))
+        const e2 = ease(t)
+        const k = fromK + (targetK - fromK) * e2
+        const tx = fromTx + (targetTx - fromTx) * e2
+        const ty = fromTy + (targetTy - fromTy) * e2
+        r.k = k; r.tx = tx; r.ty = ty
+        r.img.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${k / fromK})`
+        if (zvEl) zvEl.textContent = rasterZoomLabel(k)
+        if (t < 1) _outlineFitAnim.raf = requestAnimationFrame(step)
+        else { _outlineFitAnim.raf = 0; r.img.style.transformOrigin = ''; r.k = targetK; r.tx = targetTx; r.ty = targetTy; clampRaster(); applyRaster() }
+      }
+      _outlineFitAnim.raf = requestAnimationFrame(step)
+      return
+    }
+    const tree = document.getElementById('outline-tree')
+    if (tree && tree.querySelector('.mm-svg')) {
+      const from = Number(_mmZoom) || 1
+      if (reduce || dur === 0) { resetDomPan(); setOutlineZoom(1); return }
+      const t0 = performance.now()
+      const step = (now) => {
+        if (_outlineFitAnim.token !== token) return
+        const t = Math.min(1, Math.max(0, (now - t0) / dur))
+        setOutlineZoom(from + (1 - from) * ease(t))
+        if (t < 1) _outlineFitAnim.raf = requestAnimationFrame(step)
+        else { _outlineFitAnim.raf = 0; resetDomPan(); setOutlineZoom(1) }
+      }
+      _outlineFitAnim.raf = requestAnimationFrame(step)
+      return
+    }
+    const from = Number(_domZoom) || 1
+    const target = fitMindElixirZoom()
+    if (reduce || dur === 0) { resetDomPan(); setOutlineZoom(target); return }
+    const t0 = performance.now()
+    const step = (now) => {
+      if (_outlineFitAnim.token !== token) return
+      const t = Math.min(1, Math.max(0, (now - t0) / dur))
+      setOutlineZoom(from + (target - from) * ease(t))
+      if (t < 1) _outlineFitAnim.raf = requestAnimationFrame(step)
+      else { _outlineFitAnim.raf = 0; setOutlineZoom(target) }
+    }
+    _outlineFitAnim.raf = requestAnimationFrame(step)
   }
 
   function mountRaster(dataUrl, w, h, keepView, rootCenter) {
@@ -11228,6 +11701,7 @@
     r.refit = () => {
       const cur = _raster
       if (!cur) return
+      try { outlineFitCancel() } catch {}
       const L = rasterLayout()
       if (!L || !L.measurable) { cur.needsFit = true; return }
       if (!cur.nw) cur.nw = img.naturalWidth || 1200
@@ -11372,6 +11846,32 @@
     if (world) world.style.transform = tr
   }
 
+  // v1.17.2：扩展要点图标 UI（用 lucide sparkles 星芒图标标明这是 AI 扩展内容，取代原「创 」文字前缀）
+  const EXT_BADGE_SVG = '<svg class="ext-badge-svg" xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg>'
+  function escapeHtmlText(s) {
+    return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+  }
+  // 节点内容渲染器（MindElixir markdown 回调）：扩展节点 = 星芒图标 + 文本；其它节点 = 纯文本转义
+  function mindNodeHtml(topic, node) {
+    const txt = escapeHtmlText(topic === undefined || topic === null ? '' : topic)
+    if (node && node.isExt) return '<span class="ext-badge" aria-label="扩展要点" title="AI 扩展要点">' + EXT_BADGE_SVG + '</span><span class="ext-text">' + txt + '</span>'
+    return txt
+  }
+
+  // 纯函数：一组末级要点的显示文本 → 字数均值进一取整（Array.from 按 Unicode 码点计，中文/英文/数字/空格各算 1 字）
+  function computeLeafBoxChars(texts) {
+    const arr = Array.isArray(texts) ? texts : []
+    const lens = []
+    for (const t of arr) {
+      const s = String(t === undefined || t === null ? '' : t)
+      if (!s.length) continue
+      lens.push(Array.from(s).length)
+    }
+    if (!lens.length) return 0
+    const sum = lens.reduce((a, b) => a + b, 0)
+    return Math.ceil(sum / lens.length)
+  }
+
   function buildMindElixirData(data) {
     const C = window.MeConst || {}
     const look = outlineBgInfo()
@@ -11404,6 +11904,7 @@
       whiteSpace: 'nowrap',
       wordBreak: 'normal',
       overflowWrap: 'normal',
+      textAlign: 'left',
     }
     // 次级（一级分支）节点：背景色与该分支连线颜色 branchColor 一致（实色填充 + 同色边框保留），文字按底色亮度选深/浅保证可读
     const branchStyleFor = (branchColor) => {
@@ -11426,6 +11927,7 @@
         whiteSpace: 'normal',
         wordBreak: 'break-word',
         overflowWrap: 'anywhere',
+        textAlign: 'left',
       }
     }
     // 末级节点：文本框透明背景 + 透明边框（只显示文字，壁纸背景直接透出）
@@ -11442,6 +11944,7 @@
       whiteSpace: 'normal',
       wordBreak: 'break-word',
       overflowWrap: 'anywhere',
+      textAlign: 'left',
     }
     // 扩展要点字号/字体必须在建树阶段就写入节点内联样式，让 MindElixir 首次布局按真实尺寸测量；
     // 否则布局完成后再套用更大字号/不同字体会换行错位，连线穿过文字。
@@ -11458,23 +11961,35 @@
       lineHeight: '1.55',
       // 字号放大后同步放宽最大宽度，避免长句被挤成「最后一个字单独一行」
       maxWidth: `${Math.round(baseMaxWidth * Math.max(1, extScale))}px`,
+      textAlign: 'left',
     }
     const branches = Array.isArray(data && data.branches) ? data.branches : []
     const secMap = {}
+    // v1.17.2（用户规格）：末分支文本框长度 = 同分支全部末级要点字数（中文/英文/数字/空格各算 1）的算术平均，进一法取整；
+    // 同分支所有末级文本框统一固定宽度 = 字数 × 字号px + 左右内边距，使末分支线水平段等长。
+    const leafPadX = 16 // 末级节点 padding 4px 8px → 左右共 16px
     const children = branches.map((b, i) => {
       const direction = i % 2 === 1 ? (C.LEFT || 'left') : (C.RIGHT || 'right')
       const branchColor = BRANCH_COLORS[i % BRANCH_COLORS.length]
       const points = Array.isArray(b && b.points) ? b.points : []
+      // v1.17.2（用户 03:05 修正）：扩展内容不再用「创 」文字前缀，改由图标 UI 标明（见 EXT_BADGE_SVG / markdown 渲染）；扩展内容与主内容同一套排版限制（左对齐/同宽/同内边距/同公式）
+      const kidTopics = points.map((p) => cleanTopic(String((p && p.text) || '').replace(/[\[(（【]\s*\d{1,3}:\d{2}\s*[\])）】]/g, '')))
+      const leafChars = computeLeafBoxChars(kidTopics)
+      const boxPx = leafChars > 0 ? Math.round(leafChars * basePx + leafPadX) : baseMaxWidth
+      const leafBoxStyle = Object.assign({}, leafStyle, { width: `${boxPx}px`, minWidth: `${boxPx}px`, maxWidth: `${boxPx}px`, boxSizing: 'border-box', flex: 'none' })
+      const extBoxStyle = Object.assign({}, extNodeStyle, { width: `${boxPx}px`, minWidth: `${boxPx}px`, maxWidth: `${boxPx}px`, boxSizing: 'border-box', flex: 'none' })
       const kids = points.map((p, j) => {
         const id = 'p' + i + '_' + j
         const secNum = Number(p && p.sec)
         if (p && p.sec !== undefined && p.sec !== null && Number.isFinite(secNum)) secMap[id] = secNum
         return {
           id,
-          topic: (p && p.ext ? '创 ' : '') + cleanTopic(String((p && p.text) || '').replace(/[\[(（【]\s*\d{1,3}:\d{2}\s*[\])）】]/g, '')),
-          style: p && p.ext ? extNodeStyle : leafStyle,
+          topic: kidTopics[j],
+          style: p && p.ext ? extBoxStyle : leafBoxStyle,
           branchColor,
           isExt: Boolean(p && p.ext),
+          _boxChars: leafChars,
+          _boxPx: boxPx,
         }
       })
       const bSec = Number(b && b.sec)
@@ -11538,6 +12053,8 @@
         keypress: false,
         scaleSensitivity: 0,
         overflowHidden: false,
+        // v1.17.2：扩展要点用星芒图标 UI 标明（不再用「创 」文字前缀）
+        markdown: (topic, node) => mindNodeHtml(topic, node),
         theme: look.light ? undefined : (ME.DARK_THEME || undefined),
       })
       mind.init(treeData)
@@ -11563,9 +12080,19 @@
       }
       for (const node of host.querySelectorAll('.me-tpc[data-nodeid]')) {
         const nid = String(node.dataset.nodeid || '').replace(/^me/, '')
-        if (node.textContent.startsWith('创 ') || (treeData.nodeData.children || []).some((b) => (b.children || []).some((k) => k.id === nid && k.isExt))) {
+        // v1.17.2：扩展节点以星芒图标（.ext-badge）标明，不再依赖「创 」文字前缀
+        if (node.querySelector('.ext-badge') || (treeData.nodeData.children || []).some((b) => (b.children || []).some((k) => k.id === nid && k.isExt))) {
           node.setAttribute('data-ext', '1')
         }
+      }
+      // v1.17.2（03:05 修正）：扩展要点与主内容同一套排版限制——同一分支内主内容/扩展要点共享统一宽度（不再按 extScale 放大字号或另设宽度）
+      for (const node of host.querySelectorAll('.me-tpc[data-ext="1"]')) {
+        try {
+          const cs = getComputedStyle(node)
+          node.style.setProperty('font-size', `${basePx}px`, 'important')
+          node.style.setProperty('line-height', '1.55', 'important')
+          node.style.setProperty('padding', '4px 8px', 'important')
+        } catch {}
       }
       // 扩展要点：把颜色 / 字体 / 字号（按当前设置计算后的真实值）烘焙到内联样式，导出位图时保留
       for (const node of host.querySelectorAll('.me-tpc[data-ext="1"]')) {
@@ -11729,7 +12256,7 @@
         for (const p of (b && Array.isArray(b.points) ? b.points : [])) {
           const psec = p && p.sec !== undefined && p.sec !== null && Number.isFinite(Number(p.sec)) ? ` [${fmtSec(p.sec)}](#${p.sec})` : ''
           const ptxt = cleanTopic(String((p && p.text) || ''))
-          if (p && p.ext) lines.push(`  - <span class="ext-item" style="${mmExtStyle}">创 ${escHtml(ptxt)}</span>`)
+          if (p && p.ext) lines.push(`  - <span class="ext-item" style="${mmExtStyle}">${EXT_BADGE_SVG.replace(/width="13" height="13"/, 'width="12" height="12" style="vertical-align:-1px;margin-right:4px"')} ${escHtml(ptxt)}</span>`)
           else lines.push(`  - ${ptxt}${psec}`)
         }
       }
@@ -11776,14 +12303,14 @@
             dv.style.whiteSpace = rootNoWrap ? 'nowrap' : 'normal'
             dv.style.overflowWrap = rootNoWrap ? 'normal' : 'anywhere'
             dv.style.wordBreak = rootNoWrap ? 'normal' : 'break-word'
-            dv.style.textAlign = 'center'
+            dv.style.textAlign = 'left'
           }
         }
       } catch {}
       // 扩展要点：标记 .ext-item 并烘焙颜色 / 字体 / 字号，保证 markmap 兜底路径三种样式同样生效
       try {
         for (const dv of svg.querySelectorAll('foreignObject div')) {
-          if (!dv.textContent || !dv.textContent.trim().startsWith('创 ')) continue
+          if (!(dv.classList.contains('ext-item') || dv.querySelector('.ext-badge') || (dv.textContent || '').trim().startsWith('创 '))) continue
           dv.classList.add('ext-item')
           const cs = getComputedStyle(dv)
           dv.style.setProperty('color', cs.color, 'important')
@@ -11828,7 +12355,7 @@
         r.duration ? '时长 ' + r.duration : '',
         r.offline ? '离线模式（按时间切分草稿）' : '',
         r.degraded ? '模型失败已降级' : '',
-        r.creative ? '创造模式（扩展内容带「创」标记）' : '',
+        r.creative ? '创造模式（扩展要点带星芒图标）' : '',
       ].filter(Boolean)
       banner.textContent = parts.join(' · ')
       banner.hidden = !banner.textContent.trim() || _outlineView !== 'map'
@@ -11878,8 +12405,10 @@
     const sel = document.getElementById('outline-select')
     const file = sel ? sel.value : ''
     if (!file) {
-      setOutlineHint('还没有课程日志，先去抓一节。')
-      return { ok: false, error: 'no-file' }
+      // v1.17.2：未选择日志不执行任何生成，报错指向「未选择日志」
+      setOutlineHint('未选择日志：请先在上方下拉框选择一篇课程日志后再生成')
+      try { toast('未选择日志：请先选择一篇课程日志后再生成', { kind: 'warn' }) } catch {}
+      return { ok: false, error: 'no-source-log' }
     }
     _outlineFile = file
     _outlineBuilding = true
@@ -12051,10 +12580,21 @@
     if (r.nextStep) head.appendChild(el('div', 'rv-meta', '下一步：' + String(r.nextStep)))
     pane.appendChild(head)
     const rvIndex = (idx) => el('span', 'rv-idx', `${(Number(idx) || 0) + 1}.`)
+    // v1.17.2：自测题「重新生成」文字按钮移到「自测题」主题名旁（同一标题行右侧）
+    let quizActionBtn = null
     const sec = (title, items, render) => {
       if (!Array.isArray(items) || !items.length) return
       const card = el('div', 'rv-card')
-      card.appendChild(el('div', 'rv-sec-title', title))
+      const titleRow = el('div', 'rv-sec-head')
+      titleRow.appendChild(el('div', 'rv-sec-title', title))
+      if (title === '自测题') {
+        quizActionBtn = el('button', 'rv-sec-action', '重新生成')
+        quizActionBtn.type = 'button'
+        quizActionBtn.dataset.genBtn = 'quiz'
+        quizActionBtn.title = '重新生成自测题（只替换题目，不影响其它内容）'
+        titleRow.appendChild(quizActionBtn)
+      }
+      card.appendChild(titleRow)
       const list = el('div', 'rv-list')
       items.forEach((it, idx) => list.appendChild(render(it, idx)))
       card.appendChild(list)
@@ -12099,15 +12639,15 @@
       card.appendChild(ans)
       return card
     })
-    // 规格 5.7.3：自测题「换一批题」只替换题目，不清空整份学习建议
-    const quizFoot = el('div', 'rv-card rv-quiz-foot')
-    const reBtn = iconBtn('rotate-ccw', '换一批题')
+    // 规格 5.7.3：自测题「重新生成」只替换题目，不清空整份学习建议；v1.17.2 按钮改为文字按钮并位于「自测题」标题旁（不再在底部）
+    const reBtn = quizActionBtn || el('button', 'rv-sec-action', '重新生成')
     reBtn.dataset.genBtn = 'quiz'
     reBtn.addEventListener('click', async () => {
       if (reBtn.disabled) return
       const sel = document.getElementById('outline-select')
-      const file = (_reviewFile && _reviewFile.advice) || (sel && sel.value) || ''
-      if (!file) { toast('请先选择课程日志', { kind: 'warn' }); return }
+      // v1.17.2（复查中#22）：只认当前选择框的值；选择框为空时不得回退旧的 _reviewFile.advice 绕过「未选日志」拦截
+      const file = (sel && sel.value) || ''
+      if (!file) { toast('未选择日志：请先选择一篇课程日志后再生成', { kind: 'warn' }); return }
       if (!api || !api.advice || typeof api.advice.regenerateQuiz !== 'function') {
         toast('换题服务未连接（advice:regenerateQuiz）', { kind: 'warn' })
         return
@@ -12134,8 +12674,6 @@
         releaseGenLock(token)
       }
     })
-    quizFoot.appendChild(reBtn)
-    pane.appendChild(quizFoot)
     applyGenLockUI()
   }
 
@@ -12212,8 +12750,10 @@
     const sel = document.getElementById('outline-select')
     const file = sel ? sel.value : ''
     if (!file) {
-      setOutlineHint('还没有课程日志，先去抓一节。')
-      return { ok: false, error: 'no-file' }
+      // v1.17.2（复查高#3）：未选日志不执行生成，提示统一指向「未选择日志」
+      setOutlineHint('未选择日志：请先在上方下拉框选择一篇课程日志后再生成')
+      try { toast('未选择日志：请先选择一篇课程日志后再生成', { kind: 'warn' }) } catch {}
+      return { ok: false, error: 'no-source-log' }
     }
     if (!force) {
       const hit = await restoreReviewViewFromCache(v, { force: true })
@@ -12453,9 +12993,8 @@
       else setOutlineZoom(currentOutlineZoom() / 1.25)
     })
     if (zfit) zfit.addEventListener('click', () => {
-      if (_raster && typeof _raster.fit === 'function') _raster.fit()
-      else if (tree && tree.querySelector('.mm-svg')) { resetDomPan(); setOutlineZoom(1) }
-      else { resetDomPan(); setOutlineZoom(fitMindElixirZoom()) }
+      // v1.17.2：原位丝滑展开（缩放从当前值平滑插值到适应画布宽度目标，锚点居中；可被后续操作中断）
+      try { animateOutlineFit() } catch (err) { try { if (_raster && typeof _raster.fit === 'function') _raster.fit() } catch {} }
     })
     window.addEventListener('resize', () => {
       if (_raster && typeof _raster.refit === 'function') _raster.refit()
@@ -12520,6 +13059,7 @@
     const sel = document.getElementById('outline-select')
     if (sel) {
       sel.addEventListener('change', () => {
+        try { sel.classList.toggle('is-empty', !sel.value) } catch {}
         if (!sel.value) return
         _outlineFile = sel.value
         clearReviewPanes()
@@ -12569,6 +13109,8 @@
         if (!t || !t.closest) return
         if (_raster && t.closest('.omap-raster')) {
           event.preventDefault()
+          // v1.17.2（复查补充 9）：拖拽开始即中断正在进行的适宽展开动画，避免动画每帧把平移拉回
+          try { outlineFitCancel() } catch {}
           const L = rasterLayout()
           if (!L || !L.canPan) return
           drag = { mode: 'raster', x: event.clientX, y: event.clientY, tx: _raster.tx, ty: _raster.ty }
@@ -13005,12 +13547,18 @@
         const title = r.title || ''
         const segs = Number(r.segments) || 0
         const results = Array.isArray(r.results) ? r.results : null
+        // AI 重命名成功后，卡片标题与终态行同步为新日志名（视频名在头部 media-card-head 里保留）
+        if (title && !results) msg.title = title
         if (r.proofreadError) {
-          mediaCardStep(msg, 'proofread', `转写成功，AI 修正失败：${mediaProofreadFailText(r.proofreadError)}（转写稿已保留，可换模型或充值后重试）`, { kind: 'err', running: false })
+          mediaCardStep(msg, 'proofread', `转写成功，AI 修正失败：${mediaProofreadFailText(r.proofreadError)}（转写稿已保留，可换模型或充值后重试；AI 修正失败，保留原文件名）`, { kind: 'err', running: false })
+        } else if (r.offline || (r.proofread && r.proofread.offline)) {
+          mediaCardStep(msg, 'proofread', String((r.proofread && r.proofread.note) || r.note || '离线模式：仅纯引擎转写，跳过 AI 修正与命名'), { running: false })
         } else if (r.proofreadSkipped) {
           mediaCardStep(msg, 'proofread', '未检测到有效语音内容，已自动跳过 AI 修正', { running: false })
         } else if (r.proofread) {
           mediaCardStep(msg, 'proofread', 'AI 修正完成', { running: false })
+          if (r.renamed && title) mediaCardStep(msg, 'rename-done', `AI 已重命名日志：${title}`, { running: false })
+          else if (r.renameSkipped || r.renameError) mediaCardStep(msg, 'rename-skip', 'AI 命名失败，保留原文件名', { running: false })
         }
         // 终态行：必须显示「日志保存成功 + 完整日志路径」（批量列出各篇路径）
         if (results) {
@@ -13046,6 +13594,7 @@
 
   function mediaStageKey(stage) {
     const s = String(stage || '')
+    if (s === 'canceled' || s === 'canceling' || s === 'cancel') return 'canceled'
     if (s === 'probe') return 'probe'
     if (s === 'transcribe') return 'transcribe'
     if (s === 'proofread') return 'proofread'
@@ -13074,6 +13623,11 @@
             ? { total: Number(ev.total) || 0, downloaded: 0, transcoded: 0, aiDone: 0, aiFailed: 0, aiCanceled: 0, index: 0 }
             : null
           const msg = mediaCardEnsure(isUrl ? 'url-transcribe' : 'media-transcribe', file, ev.name || '')
+          if (msg) {
+            if (ev.title) msg.title = String(ev.title).slice(0, 160)
+            msg.source = String(ev.source || (isUrl ? 'url' : (ev.batch && Number(ev.total) > 1 ? 'batch' : 'local')))
+            if (file && /\.(mp3|wav|m4a|aac|flac|ogg|opus|wma)$/i.test(String(file))) msg.mediaKind = 'audio'
+          }
           const startText = isUrl
             ? `网址转写：${ev.name || file}`
             : `开始转成文字：${ev.name || file}${ev.batch && ev.total > 1 ? ` 等 ${ev.total} 个文件` : ''}`
@@ -13149,6 +13703,11 @@
             return
           }
           const msg = mediaCardEnsure(_mediaCardState.kind, _mediaCardState.file, '')
+          if (msg) {
+            // 占位标题「网址转写」在下载解析出真实标题后替换
+            if (ev.title && (!msg.title || msg.title === '网址转写')) msg.title = String(ev.title).slice(0, 160)
+            if (ev.source && !msg.source) msg.source = String(ev.source)
+          }
           const key = mediaStageKey(ev.stage)
           if (key === 'result') {
             mediaCardStep(msg, 'result', String(text || '转写完成'), { running: false })
@@ -13165,6 +13724,7 @@
           mediaCardEnsure(_mediaCardState.kind, _mediaCardState.file, '')
           const title = res.title || ev.title || res.file || ev.file || ''
           const canceledDone = Boolean(res.canceled)
+          if (canceledDone) { try { mediaCardStep(_mediaCardState.msg, 'cancel-progress', '正在取消：已请求停止转写任务…', { running: false }) } catch {} }
           if (canceledDone) {
             if (status) status.textContent = '已取消转写任务'
             toast('已取消转写任务', { kind: 'ok' })
@@ -15551,6 +16111,7 @@
     if (ptype === 'transcode-done' || low === 'pipeline-transcode-done') return { line: `扩展转写｜转写完成${title ? '：' + title : ''}`, running: false }
     if (ptype === 'ai-start' || low === 'pipeline-ai-start') return { line: `扩展 AI 修正｜开始${title ? '：' + title : ''}`, running: true }
     if (ptype === 'ai-done' || low === 'pipeline-ai-done') return { line: `扩展 AI 修正｜完成${title ? '：' + title : ''}`, running: false, done: true }
+    if (ptype === 'offline-done' || low === 'pipeline-offline-done') return { line: `扩展转码｜完成（离线模式，跳过 AI 修正）${title ? '：' + title : ''}`, running: false, done: true }
     if (low === 'done' || low === 'complete' || low === 'completed' || low === 'finished') return { line: '扩展任务完成', running: false, done: true }
     if (low === 'connect') return { line: '扩展请求抓取 · 正在准备…', running: true }
     if (low === 'pipeline-queued') return { line: '扩展请求抓取 · ' + (clean(rawText) || '已入队三级流水线'), running: true }
@@ -15576,6 +16137,10 @@
     const msg = mediaCardEnsure('ext-transcribe', '', title || '')
     const isNewCard = Boolean(msg && (!Array.isArray(msg.steps) || !msg.steps.length))
     if (msg && title && !msg.title) msg.title = title
+    // 真实视频名（下载解析结果）优先于扩展传进来的页面标题；来源固定标记为扩展下载
+    const realVideoTitle = String(ev.videoTitle || '').trim().slice(0, 120)
+    if (msg && realVideoTitle) msg.title = realVideoTitle
+    if (msg && !msg.source) msg.source = String(ev.source || 'ext')
     if (isNewCard) { try { renderThread() } catch {} }
     if (!extCaptureCardState.taskId) {
       extCaptureCardState.taskId = beginTask('capture', '扩展下载转码', () => {
@@ -15601,7 +16166,7 @@
     if (step.done) {
       extCaptureStepLine(msg, 'ext-ai-done', step.line, { running: false })
       if (extCaptureCardState.taskId) { try { endTask(extCaptureCardState.taskId) } catch {} extCaptureCardState.taskId = null }
-      mediaCardFinish({ ok: true, file: String(ev.file || ''), title: String(ev.title || msg.title || ''), segments: Number(ev.segments) || 0 }, false, '')
+      mediaCardFinish({ ok: true, file: String(ev.file || ''), title: String(ev.videoTitle || ev.title || msg.title || ''), segments: Number(ev.segments) || 0 }, false, '')
       extCaptureCardState.active = false
       extCaptureCardState.finishedAt = Date.now()
       return
@@ -15842,12 +16407,64 @@
     if (pop) pop.hidden = true
     if (input) {
       input.readOnly = true
-      input.placeholder = '选择课程记录（可选）'
+      input.placeholder = '日志选择'
       if (restore !== false) input.value = coursePickerState.label
     }
     const host = document.getElementById('composer-course-host')
     if (host) host.hidden = false
     renderComposerIntents()
+  }
+
+  /* ===== v1.17.2：输入区按钮「焦点追光」——鼠标靠近即从左下角到右上角 0.5s 蓝色渐变填充，完成后悬浮放大 5% ===== */
+  const COMPOSER_LIGHT_PAD = 36
+  // 纯函数：指针 (px,py) 是否进入按钮矩形外扩 pad 的接近区（进入阈值带滞回，防边界抖动）
+  function composerNear(px, py, rect, pad, wasLit) {
+    if (!rect) return false
+    const p = pad === undefined ? COMPOSER_LIGHT_PAD : Number(pad) || 0
+    const h = wasLit ? p + 8 : p
+    return px >= rect.left - h && px <= rect.right + h && py >= rect.top - h && py <= rect.bottom + h
+  }
+  function initComposerFocusGlow() {
+    if (initComposerFocusGlow.done) return
+    initComposerFocusGlow.done = true
+    const bar = document.querySelector('.composer-bar')
+    if (!bar) return
+    const targets = Array.from(bar.querySelectorAll('#btn-composer-plus, #btn-expert-hub, #btn-realtime-record, #btn-local-transcode, #course-pick, #btn-send'))
+    if (!targets.length) return
+    let raf = 0, lastX = -9999, lastY = -9999
+    const lit = new Set()
+    const light = (el) => {
+      if (lit.has(el)) return
+      lit.add(el)
+      el.classList.remove('is-lit')
+      // 重启动画：读一次布局强制回流
+      void el.offsetWidth
+      el.classList.add('is-lit')
+    }
+    const unlight = (el) => {
+      if (!lit.has(el)) return
+      lit.delete(el)
+      el.classList.remove('is-lit')
+    }
+    const evaluate = () => {
+      raf = 0
+      const inWin = lastX >= 0 && lastY >= 0 && lastX <= window.innerWidth && lastY <= window.innerHeight
+      for (const el of targets) {
+        const rect = el.getBoundingClientRect()
+        const near = inWin && composerNear(lastX, lastY, rect, COMPOSER_LIGHT_PAD, lit.has(el))
+        if (near) light(el)
+        else if (lit.has(el) && !el.matches(':focus-visible')) unlight(el)
+      }
+    }
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(evaluate) }
+    document.addEventListener('pointermove', (ev) => { lastX = ev.clientX; lastY = ev.clientY; schedule() }, { passive: true })
+    document.addEventListener('mouseleave', () => { lastX = -9999; lastY = -9999; schedule() })
+    bar.addEventListener('pointerleave', () => { /* 指针离开输入区后由外扩阈值自然熄灭 */ })
+    for (const el of targets) {
+      el.addEventListener('focus', () => { try { if (el.matches(':focus-visible')) light(el) } catch {} })
+      el.addEventListener('blur', () => { if (!lit.has(el)) return; try { if (!el.matches(':focus-visible')) unlight(el) } catch {} })
+    }
+    evaluate()
   }
 
   function initCoursePicker() {
@@ -17218,6 +17835,13 @@
           const title = artTitleIn.value.trim() || `${artModSel.options[artModSel.selectedIndex] ? artModSel.options[artModSel.selectedIndex].textContent : ''}·${p.name}`
           const st = document.getElementById('proj-gen-status')
           if (st) st.textContent = ''
+          // v1.17.2（复查高#4）：项目未选择日志素材时不执行生成，报错指向「未选择日志」
+          if (!Array.isArray(p.sources) || !p.sources.length) {
+            const msgNoSrc = '未选择日志：请先在项目中添加至少一个日志素材后再生成'
+            if (st) st.textContent = msgNoSrc
+            toast(msgNoSrc, { kind: 'warn' })
+            return
+          }
           let requestId = projGenStart(p.id, module, title)
           try {
             const basePayload = { projectId: p.id, module, title, templateId: artTplSel.value || '', sourceIds: p.sources.slice(), requestId }
@@ -19441,16 +20065,30 @@
       bar.appendChild(moreWrap)
     }
     if (!moreWrap.parentNode) bar.appendChild(moreWrap)
-    addMore(iconBtn(_artState.preview ? 'eye-off' : 'eye', _artState.preview ? '关闭预览' : '预览 HTML', {
-      id: 'art-preview-toggle', tip: _artState.preview ? '关闭预览' : '预览 HTML',
+    // v1.17.2：产物编辑器里的「预览 HTML」改为统一的眼睛图标 + 「打开产物」：导出为本地文件后调用系统默认程序打开（不再在应用内 iframe 预览）
+    addMore(iconBtn('eye', '打开产物', {
+      id: 'art-preview-toggle', tip: '打开产物：用系统默认程序打开当前版本的 HTML 导出文件',
       onClick: async () => {
-        _artState.preview = !_artState.preview
-        if (_artState.preview) {
+        try {
           await flushArtPending()
-          const r = await api.artifacts.renderPreview({ projectId: _artState.projectId, artifactId: _artState.artifactId, version: _artState.version, format: 'html' })
-          if (r && r.ok) _artState.previewHtml = r.content
+          artSetStatus('正在准备打开产物…')
+          const r = await api.exports.run({ projectId: _artState.projectId, artifactId: _artState.artifactId, version: _artState.version, format: 'html' })
+          if (r && r.ok) {
+            const rec = r.record || {}
+            if (rec.id && api.exports && typeof api.exports.open === 'function') {
+              const rr = await api.exports.open({ id: rec.id })
+              if (rr && rr.ok) { artSetStatus('已用系统默认程序打开产物：' + String(r.file || '')); toast('已打开产物', { kind: 'ok' }) }
+              else { artSetStatus('打开失败：' + String((rr && (rr.message || rr.error)) || '未知原因')); toast('打开失败', { kind: 'warn' }) }
+            } else {
+              artSetStatus('已导出产物：' + String(r.file || '') + '（未取得导出记录，无法直接打开）')
+            }
+          } else {
+            artSetStatus('打开失败：' + String((r && (r.message || r.error)) || '导出产物失败'))
+            toast((r && (r.message || r.error)) || '打开失败', { kind: 'warn' })
+          }
+        } catch (err) {
+          artSetStatus('打开失败：' + String(err && err.message ? err.message : err))
         }
-        renderArtifactEditor()
       },
     }))
     if (api && api.modules && typeof api.modules.analyze === 'function') {
@@ -20513,6 +21151,7 @@
   initChatList()
   initComposer()
   initCoursePicker()
+  try { initComposerFocusGlow() } catch {}
   initDragOver()
   initModals()
   initProjectsUi()
@@ -20528,6 +21167,7 @@
   mountOutline()
   initJumpLatest()
   initVersion()
+  initUpdaterUi()
   initExternalAppend()
   initLogsChangedOnce()
   initCaptureEventsOnce()

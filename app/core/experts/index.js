@@ -70,6 +70,11 @@ async function generate(payload, deps) {
   const project = proj.project
   const sourceIds = Array.isArray(p.sourceIds) && p.sourceIds.length ? p.sourceIds : project.sources
   emit('materials', 2, `正在读取项目素材（${sourceIds.length} 份）…`, 12, false)
+  // v1.17.2（复查高#4）：未选择日志素材时所有模块（含论文写作）都不执行生成，报错指向「未选择日志」
+  if (!sourceIds.length) {
+    emit('error', 2, '生成失败', lastPercent, false, { error: 'no-source-log' })
+    return { ok: false, error: 'no-source-log', message: '未选择日志：请先在项目中添加至少一个日志素材后再生成' }
+  }
   const materials = common.readMaterials(sourceIds, deps, { maxChars: p.maxChars })
   if (!materials.ok && module !== 'paper') {
     emit('error', 2, '生成失败', lastPercent, false, { error: 'no-materials' })

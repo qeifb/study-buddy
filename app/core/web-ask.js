@@ -673,9 +673,12 @@ function createWebAskHandler(deps) {
           try { tr = require('./total-refresh') } catch {}
         }
         if (tr && typeof tr.checkBeforeAsk === 'function') {
+          const waSettings = readSettings()
+          // v1.17.1：离线模式不调 AI 补摘要（不传 chat，仅检查完整性）
+          const waOffline = String(waSettings && waSettings.aiMode || '') === 'offline'
           const ck = await tr.checkBeforeAsk({
-            chat: d.runtimeChat || d.chat,
-            settings: readSettings(),
+            chat: waOffline ? undefined : (d.runtimeChat || d.chat),
+            settings: waSettings,
             say: (stage, text) => log(`[web-ask:total] ${text}`),
           })
           integrityNote = buildIntegrityNote(ck)

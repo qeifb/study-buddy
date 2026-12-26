@@ -1,0 +1,50 @@
+{
+  "at": "2026-12-26T19:06:16.650Z",
+  "pass": 3,
+  "fail": 4,
+  "results": [
+    {
+      "name": "§8 HTML 产物：真实 runExpert(教学课件) 生成成功并落盘",
+      "ok": false,
+      "detail": {
+        "ok": false,
+        "err": "no-source-log"
+      }
+    },
+    {
+      "name": "§8 HTML 修复：输出 CSS 中 flex:00 auto → flex:0 0 auto，且注入 label-nowrap（.qk/.vk/.ik/.tag flex:0 0 auto + nowrap）",
+      "ok": false,
+      "detail": {}
+    },
+    {
+      "name": "§8 PPTX 产物：真实 runExpert(演示文稿) 生成成功并落盘 .pptx",
+      "ok": false,
+      "detail": {
+        "ok": false,
+        "err": "no-source-log",
+        "checks": []
+      }
+    },
+    {
+      "name": "§8 Edge 真实渲染（修复后课件）：3 页「本页问题」标签单行完整不竖排/不断字，不被 44px 长标题挤压（qk 高度≤34px、white-space=nowrap、flex:0 0 auto、位于 qtxt 左侧）",
+      "ok": false,
+      "detail": {
+        "pages": [],
+        "docW": 1280,
+        "innerW": 1280
+      }
+    },
+    {
+      "name": "§8 Edge 真实渲染（修复后课件）：「本页判断」标签同样单行完整",
+      "ok": true
+    },
+    {
+      "name": "§8 Edge 真实渲染：1280 视口无横向溢出",
+      "ok": true
+    },
+    {
+      "name": "§8 基线留证：旧课件产物只读渲染对照已记录",
+      "ok": true
+    }
+  ]
+}

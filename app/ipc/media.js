@@ -60,21 +60,23 @@ function registerMediaIpc(deps = {}) {
     }
     const tag = opts.tag || ''
     const signal = (opts && opts.signal) || (ctl && ctl.signal) || undefined
-    broadcast({ type: 'stage', stage: 'start', text: `开始转写${tag}：${path.basename(String(file || ''))}` })
+    const srcLabel = opts.source || 'local'
+    const titleLabel = String(opts.title || path.basename(String(file || '')) || '').slice(0, 160)
+    broadcast({ type: 'stage', stage: 'start', text: `开始转写${tag}：${path.basename(String(file || ''))}`, title: titleLabel, source: srcLabel })
     try {
       const r = await m.transcribeMedia(file, {
         title: opts.title,
         url: opts.url,
         signal,
         onProgress: (stage, text) => {
-          broadcast({ type: 'stage', stage: String(stage || 'transcribe'), text: String(text || '') })
+          broadcast({ type: 'stage', stage: String(stage || 'transcribe'), text: String(text || ''), title: titleLabel, source: srcLabel })
         },
       })
       const out = publicResult(r) || { ok: false, error: 'no-result', file }
       if (out.ok) {
         out.mediaPath = file
         out.frameMediaPath = file
-        broadcast({ type: 'stage', stage: 'save', text: `转写稿已保存：${out.file || ''}（${out.segments || 0} 段）` })
+        broadcast({ type: 'stage', stage: 'save', text: `转写稿已保存：${out.file || ''}（${out.segments || 0} 段）`, title: String(out.title || titleLabel), source: srcLabel })
         log(`转写完成 ${out.file || ''} 段数=${out.segments || 0}`)
       } else {
         log(`转写失败 ${out.error || 'unknown'} file=${file}`)
@@ -212,7 +214,7 @@ function registerMediaIpc(deps = {}) {
       mediaJob = { abort: ctl, file, jobId }
       mediaJobSnapshot = { jobId, kind: 'media', files: [file], total: 1, index: 1, doneCount: 0, steps: [], startedAt: Date.now(), batch: false }
       log(`开始转写 jobId=${jobId} file=${path.basename(String(file))} size=${(fs.existsSync(file) ? fs.statSync(file).size : 0)}`)
-      broadcast({ type: 'start', jobId, file, name: path.basename(String(file)) })
+      broadcast({ type: 'start', jobId, file, name: path.basename(String(file)), title: String((p && p.title) || path.basename(String(file)) || '本地媒体').slice(0, 160), source: 'local' })
       // 立即返回启动确认，真正转写 + AI 修正放后台；结果由 media:event done/fail 推送
       void (async () => {
         let out = { ok: false, error: 'no-result', file }
@@ -280,6 +282,8 @@ function registerMediaIpc(deps = {}) {
     const ctl = new AbortController()
     log(`开始批量转写 count=${list.length} first=${path.basename(String(list[0]))}`)
     const stats = { transcoded: 0, transcodeSettled: 0, proofreadOk: 0, proofreadFailed: 0, proofreadCanceled: 0, canceled: false, skipped: 0, fatalPaused: false, fatalError: '' }
+    // v1.17.1：离线模式批量转写不调用 AI（proofreadCore 直接短路），终态与统计不得再声称「AI 修正成功」
+    const batchOffline = (() => { try { const s = require('../core/settings'); return String(((s && s.getAll && s.getAll()) || {}).aiMode || '') === 'offline' } catch { return false } })()
     mediaJobSnapshot = {
       files: list.slice(), total: list.length, index: 1, doneCount: 0, steps: [], startedAt: Date.now(), batch: true,
       pipeline: true, pipelineMode: 'three-lane', transcoded: 0, transcriptSettled: 0, proofreadDone: 0,
@@ -301,7 +305,7 @@ function registerMediaIpc(deps = {}) {
         const cur = mediaJobSnapshot.current
         if (cur) rows.push({ text: `正在处理第 ${mediaJobSnapshot.index}/${list.length} 个：${cur}`, kind: '', lane: 'transcribe', key: 'batch-head' })
         rows.push({ text: `转码已完成 ${stats.transcoded}/${list.length}`, kind: '', lane: 'transcribe', key: 'batch-queue' })
-        rows.push({ text: `AI 修正：已完成 ${stats.proofreadOk}/${list.length} · 失败 ${stats.proofreadFailed} · 未修正 ${stats.proofreadCanceled}`, kind: '', lane: '', key: 'batch-ai' })
+        rows.push({ text: batchOffline ? `离线模式：仅纯引擎转写，跳过 AI 修正与命名（${list.length} 个文件）` : `AI 修正：已完成 ${stats.proofreadOk}/${list.length} · 失败 ${stats.proofreadFailed} · 未修正 ${stats.proofreadCanceled}`, kind: '', lane: '', key: 'batch-ai' })
         mediaJobSnapshot.steps = rows
       } catch {}
     }
@@ -391,7 +395,7 @@ function registerMediaIpc(deps = {}) {
     })
     mediaJob = { abort: ctl, file: list[0], pm, jobId }
     if (mediaJobSnapshot) { mediaJobSnapshot.jobId = jobId; mediaJobSnapshot.kind = 'batch' }
-    broadcast({ type: 'start', jobId, file: list[0], name: path.basename(String(list[0])), batch: true, total: list.length })
+    broadcast({ type: 'start', jobId, file: list[0], name: path.basename(String(list[0])), batch: true, total: list.length, title: `批量转写（${list.length} 个文件）`, source: 'batch' })
     // 立即返回启动确认；批量流水线后台运行，完成/失败通过 media:event 推送
     void (async () => {
       let out = { ok: false, error: 'batch-failed' }
@@ -433,7 +437,9 @@ function registerMediaIpc(deps = {}) {
           : (canceled
             ? (saved.length ? `已取消转写任务（已保存 ${saved.length} 篇日志：` + saved.map((x) => `《${x.title}》`).join('、') + '）' : '已取消转写任务')
             : (saved.length
-              ? `已保存 ${saved.length} 篇日志（AI 修正成功 ${okCount}/${list.length}）：` + saved.map((x) => `《${x.title}》`).join('、')
+              ? (batchOffline
+                ? `已保存 ${saved.length} 篇日志（离线模式：仅纯引擎转写，跳过 AI 修正）：` + saved.map((x) => `《${x.title}》`).join('、')
+                : `已保存 ${saved.length} 篇日志（AI 修正成功 ${okCount}/${list.length}）：` + saved.map((x) => `《${x.title}》`).join('、'))
               : `已结束但未生成日志（成功 ${okCount}/${list.length}）`))
         if (mediaJobSnapshot) {
           mediaJobSnapshot.finished = true
@@ -465,6 +471,7 @@ function registerMediaIpc(deps = {}) {
         } else {
           out = {
             ok: true,
+            offline: batchOffline,
             pipeline: 'three-lane',
             canceled,
             total: list.length,

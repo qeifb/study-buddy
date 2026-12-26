@@ -1,7 +1,7 @@
 {
   "name": "study-buddy",
   "productName": "StudyBuddy",
-  "version": "1.16.5",
+  "version": "1.17.2",
   "description": "学伴答疑",
   "main": "main.js",
   "type": "commonjs",
@@ -15,9 +15,13 @@
   "signature": "SB-SIG-2026-QEIFB-4C9E7A1D",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis --config ../build/electron-builder.json",
+    "dist": "electron-builder --win nsis --config ../build/electron-builder.json --publish never",
+    "release": "node ../tools/release.mjs",
     "gate": "node ../tools/check-all.mjs",
-    "check": "node --check main.js && node --check preload.js && node --check close-dialog.js && node --check core/paths.js && node --check core/settings.js && node --check core/expert.js && node --check core/extserver.js && node --check core/safe-open.js && node --check ipc/app.js && node --check ipc/settings.js && node --check renderer/icons.js && node --check renderer/app.js && node --check renderer/loading-ui.js"
+    "check": "node --check main.js && node --check preload.js && node --check close-dialog.js && node --check core/paths.js && node --check core/settings.js && node --check core/expert.js && node --check core/extserver.js && node --check core/safe-open.js && node --check ipc/app.js && node --check ipc/settings.js && node --check ipc/updater.js && node --check core/updater.js && node --check renderer/icons.js && node --check renderer/app.js && node --check renderer/loading-ui.js"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
     "electron": "^44.0.0",

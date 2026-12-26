@@ -4,9 +4,29 @@
 
 学伴答疑是一个 Windows 桌面应用（Electron）+ 配套浏览器扩展（Manifest V3）。课程的下载、转写、记录与检索都在本机完成；只有在你主动向 AI 提问或生成资料时，才会把相关片段发送给你自己配置的模型服务商（云端 API 或本机上的本地模型）。
 
-- **当前版本**：v1.16.5
+- **当前版本**：v1.17.2
 - **适用系统**：Windows 10 / 11（x64）
 - **许可协议**：[MIT](LICENSE)（第三方组件与数据来源见 [THIRD-PARTY.md](THIRD-PARTY.md)）
+
+[![version](https://img.shields.io/badge/version-1.17.2-blue.svg)](https://github.com/qeifb/study-buddy/releases)
+[![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078D6.svg)](#下载安装)
+[![electron](https://img.shields.io/badge/Electron-44-47848F.svg)](https://www.electronjs.org/)
+[![extension](https://img.shields.io/badge/Chrome%20%E6%89%A9%E5%B1%95-Manifest%20V3-4285F4.svg)](#浏览器扩展网页助手)
+
+![学伴答疑主界面](docs/images/01-home-dark.png)
+
+## 目录
+
+- [它长什么样（截图）](#它长什么样截图)
+- [下载安装](#下载安装)
+- [首次使用（五步）](#首次使用五步)
+- [功能一览](#功能一览)
+- [浏览器扩展安装](#浏览器扩展安装)
+- [数据存放与隐私](#数据存放与隐私)
+- [从源码运行与打包](#从源码运行与打包)
+- [代码签名](#代码签名)
+- [文档](#文档)
 
 ---
 
@@ -16,7 +36,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `StudyBuddy-1.16.5-setup.exe` | Windows x64 安装程序，约 100 MB |
+| `StudyBuddy-1.17.2-setup.exe` | Windows x64 安装程序，约 100 MB |
 
 1. 双击安装包，按向导选择安装位置（默认安装到当前用户目录，不需要管理员权限）。
 2. 安装完成后，桌面和开始菜单会出现 **学伴答疑** 快捷方式。
@@ -50,6 +70,8 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
    支持任何 OpenAI 兼容接口，常见服务商：阿里云百炼（DashScope）、DeepSeek、Kimi / Moonshot、智谱、OpenAI、硅基流动、火山方舟等。
    也可以使用本机模型：点击「本地模型预设」（Ollama / LM Studio / llama.cpp / vLLM），API Key 可留空。
 
+   ![设置 · API 与多模型配置](docs/images/08-settings-api.png)
+
 2. **配置系统环境（只需一次）**
    打开 **设置 → 其他设置 → 安装 / 修复转写环境**（即「配置系统环境」弹窗），点 **一键配置全部**，应用会依次下载并安装：
    - 语音转写运行环境：便携 Python 3.14 虚拟环境 + onnxruntime / onnxruntime-directml（DirectML 显卡加速运行时）/ numpy / av 等，约 60 MB（另需下载约 44 MB 的便携 Python，本机已装 Python 3.14 时可复用）
@@ -68,9 +90,53 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
    在对话框直接输入问题，应用会自动检索相关课程记录（也可以点输入框上方的「选择课程记录」指定某一门课）；支持粘贴图片提问（纯文本主模型时由本地 OCR 提取文字）。
 
 5. **用学习工具生成资料**
-   点输入框下方的「学习工具」：知识导图、课程总结、学习建议、教学课件、演示文稿、学术研究、论文写作，可导出 HTML / PPTX / DOCX / XLSX / PNG。
+   点输入框下方的「学习工具」：知识导图、课程总结、学习建议、教学课件、演示文稿、学术研究、论文写作，可导出 HTML / PPTX / DOCX / PNG。
+
+   ![知识导图 40px 适宽](docs/images/03-outline-40px-fit.png)
 
 完整操作说明见 [docs/使用说明.md](docs/使用说明.md)，版本变更见 [docs/更新日志.md](docs/更新日志.md)。
+
+---
+
+## 它长什么样（截图）
+
+> 以下均为 **v1.16.5 正式版真实界面截图**（桌面端 1390×783、深色主题；浏览器扩展面板 1600×860，含浏览器标签栏），由本机应用与扩展现场操作后截取。桌面端截图使用应用自带的示例课程日志现场生成，示例日志内容仅用于演示界面与功能，非真实课程。
+
+### 主界面与知识导图
+
+顶部主图即 v1.16.5 欢迎页：左栏为对话列表与「学习工具 / 录制课程 / 导入视频」入口，右侧为对话区。
+
+**知识导图 · 首次生成居中到中心主题**（打开即看到中心主题，不再停在位图左上角）：
+
+![知识导图居中](docs/images/02-outline-center.png)
+
+**知识导图 · 40px 大字号适宽横向展开**（v1.16.5：字号越大节点越宽，分支横向展开不再挤成竖排细柱；支持滚轮缩放 10%~100%、左键 / 中键 / 空格拖动平移）：
+
+![知识导图 40px 适宽](docs/images/03-outline-40px-fit.png)
+
+### 学习工具产物
+
+| 课程总结（知识框架 / 核心概念 / 老师强调 / 易错点） | 学习建议（薄弱点 / 复习路线） |
+|---|---|
+| ![课程总结](docs/images/04-course-summary.png) | ![学习建议](docs/images/05-study-advice.png) |
+
+**教学课件**（单文件 HTML，生成后自动跑结构 / 内容 / 可访问性等 19 项质检并逐项打勾）：
+
+![教学课件生成完成](docs/images/06-courseware-qa.png)
+
+**演示文稿**（真 .pptx，16:9 宽屏；8 页 23 项版式质检全过，可在 PowerPoint / WPS 里继续编辑）：
+
+![演示文稿生成完成](docs/images/07-pptx-qa.png)
+
+### 设置中心
+
+| API 设置 · 多模型 | 其他设置 · 转写环境与 GPU 加速 | AI 设置 · 工作模式 |
+|---|---|---|
+| ![API 设置](docs/images/08-settings-api.png) | ![转写环境](docs/images/09-settings-transcribe.png) | ![AI 设置](docs/images/10-settings-ai-mode.png) |
+
+> 截图中的 API Key 已由应用掩码显示，仅露出接口地址与模型名称；示例课程日志为应用首次运行自动放入的演示内容，可在设置中关闭或直接删除。
+
+---
 
 ---
 
@@ -92,7 +158,7 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 - 三种工作模式（AI 设置）：
   - **离线模式**：不调用 AI 模型，仅基于本地课程记录做结构化整理；
   - **标准模式**：按所选模型生成总结、建议与专家内容（推荐）；
-  - **创造模式**：在知识导图里补充课本之外的扩展知识，并用「创」标记区分。
+  - **创造模式**：在知识导图里补充课本之外的扩展知识，扩展要点用星芒图标区分。
 - 自定义回答方式：可填写自己的讲解偏好（如「先给结论、按考试重点讲」）。
 - 图片提问、今日用量统计、上下文占用提示、联网检索（应用端检索，非模型原生联网）。
 
@@ -101,14 +167,14 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 | 工具 | 作用 | 可用格式 |
 |---|---|---|
 | 知识导图 | 按主题整理一节课或一份课程记录的要点 | 交互式导图，可缩放 / 平移 / 换背景字体字号 / 导出 PNG |
-| 课程总结 | 生成一页复习总结 | HTML / DOCX / XLSX |
-| 学习建议 | 找出薄弱点并给出复习路线 | HTML / DOCX / XLSX |
-| 教学课件 | 把一节课或一个主题做成单文件 HTML 课件 | HTML / DOCX / XLSX |
-| 演示文稿 | 生成真正的 .pptx 演示文稿（16:9 版式，可在 PowerPoint / WPS 编辑） | PPTX / HTML / DOCX / XLSX |
-| 学术研究 | 生成研究报告 | HTML / DOCX / XLSX |
-| 论文写作 | 论文结构、写法与论证建议 | HTML / DOCX / XLSX |
+| 课程总结 | 生成一页复习总结 | HTML / DOCX |
+| 学习建议 | 找出薄弱点并给出复习路线 | HTML / DOCX |
+| 教学课件 | 把一节课或一个主题做成单文件 HTML 课件 | HTML / DOCX |
+| 演示文稿 | 生成真正的 .pptx 演示文稿（16:9 版式，可在 PowerPoint / WPS 编辑） | PPTX / HTML / DOCX |
+| 学术研究 | 生成研究报告 | HTML / DOCX |
+| 论文写作 | 论文结构、写法与论证建议 | HTML / DOCX |
 
-生成产物统一归档，可在「已归档产物」中打开目录、批量删除；生成前有格式预检，避免选错格式白等。
+生成产物统一归档，可在「已归档产物」中用眼睛图标「打开产物」直接调用系统默认程序打开、定位或批量删除；生成前有格式预检，避免选错格式白等；未选择课程日志时不会执行任何生成并提示先选择日志。
 
 ### 项目与书籍
 
@@ -123,6 +189,10 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 - 在任何网页注入悬浮面板，直接就**当前网页内容**提问；网页正文不能回答时，依次检索本机课程记录、再由应用端联网检索。
 - 支持截图提问、整页长图提问、图片粘贴拖拽。
 - 课程站点增强：课程时间戳跳转、专注续播（暂停后自动继续播放）、加密字体还原（把题面里的混淆字还原为真实汉字）、网页视频嗅探下载转写。
+
+| 打开面板（待提问） | 提问后得到带来源的回答 |
+|---|---|
+| ![扩展面板](docs/images/12-extension-panel-open.png) | ![扩展带来源回答](docs/images/11-extension-panel-qa.png) |
 
 ---
 

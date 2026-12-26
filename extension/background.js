@@ -1418,7 +1418,13 @@ async function getSniffForTab(tab, force) {
     } else if (isNoiseTitle(title)) {
       title = pickValid(topHeading, ownHeading, tabTitle) || title
     }
-    return { ...it, title: title || it.title || '视频' }
+    // 2026-12-26（图1 bug）：抖音用户主页等页面里，嗅探项标题会被顶层页面标题（如「就你会玩」）覆盖；
+    // 标记 titleSource='page' 让应用端知道这只是页面标题，真实视频名以下载解析结果（desc/标题）为准。
+    const pageTitleLike = Boolean(fallbackTitle && title === fallbackTitle) || Boolean(tab.title && title === String(tab.title).trim())
+    const isShortVideoHost = /douyin\.com|iesdouyin\.com/i.test(String(tab.url || it.pageUrl || ''))
+    const outItem = { ...it, title: title || it.title || '视频' }
+    if (pageTitleLike && isShortVideoHost) outItem.titleSource = 'page'
+    return outItem
   }).slice(0, 40)
   state.lastSniff = { tabId: tab.id, url: tab.url || '', items: out, at: Date.now() }
   return { ok: true, items: out, pageUrl: tab.url || '', pageTitle: fallbackTitle || topHeading || tab.title || '' }
@@ -1656,6 +1662,7 @@ async function handleCaptureLesson(msg, sender) {
     pageUrl: pageUrlMsg,
     pageTitle: String((msg && msg.pageTitle) || ''),
     title: String((msg && msg.title) || ''),
+    ...(msg && msg.titleSource ? { titleSource: String(msg.titleSource) } : {}),
   }
   const r = await fetchJson(port, '/ext/captureLesson', { method: 'POST', body }, 15000)
   const ok = Boolean(r.ok && r.data && r.data.ok !== false)

@@ -1272,6 +1272,16 @@ async function verifyAndRepairLog({
   chat, segments, title, logPath, onStage, frameDescFn, onAfterCondense, signal, settings, enableSearch,
 }) {
   const say = (stage, text) => { try { if (typeof onStage === 'function') onStage(stage, text) } catch {} }
+  // v1.17.1：AI 日志命名需要读当前 aiMode（offline / standard / creative）与 Key 配置；调用方未传 settings 时读设置真源
+  const logNamer = require('./log-namer')
+  let effSettings = settings && typeof settings === 'object' ? settings : null
+  if (!effSettings) {
+    try {
+      const sm = require('./settings')
+      if (sm && typeof sm.getAll === 'function') effSettings = sm.getAll() || {}
+    } catch { effSettings = {} }
+  }
+  const aiModeNow = logNamer.normalizeMode(effSettings && effSettings.aiMode)
   const out = {
     ok: true,
     summary: '',
@@ -1294,6 +1304,38 @@ async function verifyAndRepairLog({
     return out
   }
   const writeIdx = (opts = {}) => canceled() ? Promise.resolve() : writeTotalIndex({ ...opts, signal })
+  // v1.17.1：AI 校对成功后，标准/创造模式让 AI 总结日志内容生成文件名（≤15 字），返回最终路径/标题；
+  // 离线/无 Key/取消/AI 失败时保留原文件名，不影响校对成功结果。
+  const finishWithAiName = async (chatForName, finalTitle, summaryText) => {
+    if (canceled()) return { file: logPath, title: finalTitle, renamed: false }
+    let res = null
+    try {
+      res = await logNamer.maybeRenameLog({
+        chat: chatForName || chat,
+        logPath,
+        title: finalTitle,
+        summary: summaryText || out.summary || '',
+        settings: effSettings,
+        onStage: say,
+        signal,
+      })
+    } catch (e) {
+      res = { ok: false, error: String((e && e.message) || e).slice(0, 160), file: logPath, title: finalTitle }
+      say('rename-skip', 'AI 命名失败，保留原文件名')
+    }
+    if (res && res.renamed && res.file) {
+      out.renamed = true
+      out.oldFile = res.oldFile || logPath
+      out.file = res.file
+      out.title = res.title || finalTitle
+      return { file: res.file, title: res.title || finalTitle, renamed: true }
+    }
+    if (res && !res.ok && res.skipped !== 'offline') {
+      out.renameSkipped = true
+      out.renameError = String(res.error || 'ai-name-failed')
+    }
+    return { file: logPath, title: finalTitle, renamed: false }
+  }
   const checkVisionAvailability = () => {
     try {
       const providers = require('./providers')
@@ -1310,6 +1352,28 @@ async function verifyAndRepairLog({
     }
   }
   if (canceled()) return canceledOut()
+
+  // v1.17.1：离线模式只有纯引擎转码（无 AI 校正）——不做语气词精炼/抽帧识图/AI 修正/Total 摘要/命名，直接视为完成
+  if (aiModeNow === 'offline') {
+    out.offline = true
+    out.proofreadSkipped = true
+    out.skipped = 'offline-mode'
+    out.note = '离线模式：仅纯引擎转写，跳过 AI 修正与命名'
+    say('proofread-skip', out.note)
+    // 离线不调 AI，但把条目登记进 Total.md（占位摘要），避免日志文件存在却不在索引里 → 下次提问被索引检查当成缺失、再调 AI 去补摘要
+    try {
+      const tot = require('./total-notes')
+      const rel = tot.absToRel(logPath)
+      if (rel) {
+        let meta = null
+        try { meta = require('./lessons').readLogMeta(logPath) } catch { meta = null }
+        if (meta) {
+          tot.upsertEntry({ rel, title: title || meta.title, chapterId: meta.chapterId, duration: meta.duration, segments: meta.segments, time: meta.time, kind: meta.kind })
+        }
+      }
+    } catch {}
+    return out
+  }
 
   // 空转写/空语音：没有任何有效内容时 AI 修正必然失败，直接降级跳过，不调用模型、不报错
   if (!segmentsToText(segments).trim()) {
@@ -1626,7 +1690,9 @@ async function verifyAndRepairLog({
     if (visionResult && visionResult.ok) {
       out.summary = visionResult.thesis || ''
       out.note = out.note || '无语音转写；已按逐帧画面观察整理视频内容理解'
-      await writeIdx({ chat, logPath, title, say })
+      const fin = await finishWithAiName(chat, title, out.summary)
+      say('verify-done', '日志已保存到 ' + fin.file)
+      await writeIdx({ chat, logPath: fin.file, title: fin.title, say })
       return out
     }
     out.ok = false
@@ -1667,8 +1733,9 @@ async function verifyAndRepairLog({
       try { applyFixes(logPath, []) } catch {}
       say('verify-done', 'AI 核对完成：未发现需要修正的写法')
     }
-    say('verify-done', '日志已保存到 ' + logPath)
-    await writeIdx({ chat, logPath, title, say })
+    const fin = await finishWithAiName(chat, title, out.summary || s1.summary || '')
+    say('verify-done', '日志已保存到 ' + fin.file)
+    await writeIdx({ chat, logPath: fin.file, title: fin.title, say })
     return out
   }
 
@@ -1717,8 +1784,9 @@ async function verifyAndRepairLog({
   if (!res.candidates.length) {
     say('verify-done', 'AI 核对完成：未发现需要修正的写法')
     try { applyFixes(logPath, []) } catch {}
-    say('verify-done', '日志已保存到 ' + logPath)
-    await writeIdx({ chat, logPath, title, say })
+    const fin = await finishWithAiName(chat, title, out.summary || s1.summary || '')
+    say('verify-done', '日志已保存到 ' + fin.file)
+    await writeIdx({ chat, logPath: fin.file, title: fin.title, say })
     return out
   }
   if (res.apply && res.apply.ok) {
@@ -1733,8 +1801,9 @@ async function verifyAndRepairLog({
   } else {
     reportAdjudicationApply(res)
   }
-  say('verify-done', '日志已保存到 ' + logPath)
-  await writeIdx({ chat, logPath, title, say })
+  const finFinal = out.ok ? await finishWithAiName(chat, title, out.summary || s1.summary || '') : { file: logPath, title, renamed: false }
+  say('verify-done', '日志已保存到 ' + finFinal.file)
+  await writeIdx({ chat, logPath: finFinal.file, title: finFinal.title, say })
   return out
 }
 

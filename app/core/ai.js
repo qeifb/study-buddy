@@ -824,8 +824,10 @@ async function chat(payload, options) {
       try {
         const tr = require('./total-refresh')
         if (tr && typeof tr.checkBeforeAsk === 'function') {
+          // v1.17.1：离线模式不得调用 AI 补摘要——只做索引完整性检查，不传 chat（total-refresh 仅在 chat 为函数时才会调模型）
+          const offlineMode = String(settings && settings.aiMode || '') === 'offline'
           const ck = await tr.checkBeforeAsk({
-            chat: async (o) => chat(Object.assign({}, o, { skipPersona: true }), { readSettings: () => settings, log }),
+            chat: offlineMode ? undefined : async (o) => chat(Object.assign({}, o, { skipPersona: true }), { readSettings: () => settings, log }),
             settings,
             say: (stage, text) => { try { log(`[total:${stage || ''}] ${text || ''}`) } catch {} },
           })

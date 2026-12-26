@@ -1522,7 +1522,8 @@ function registerReviewIpc(options) {
   safeHandle(ipcMain, 'outline:build', async (_event, payload) => {
     try {
       const p = asObject(payload)
-      if (!p.file) return { ok: false, error: 'no-file' }
+      // v1.17.2：未选择日志不执行任何生成，报错明确指向「未选择日志」
+      if (!p.file) return { ok: false, error: 'no-source-log', message: '未选择日志：请先选择一篇课程日志后再生成' }
       return await withReviewAbort((d) => buildOutline({ file: p.file, force: Boolean(p.force) }, d))
     } catch (err) {
       log(`[outline:build] 异常：${errText(err).slice(0, 160)}`)
@@ -1535,7 +1536,7 @@ function registerReviewIpc(options) {
   safeHandle(ipcMain, 'summary:build', async (_event, payload) => {
     try {
       const p = asObject(payload)
-      if (!p.file) return { ok: false, error: 'no-file' }
+      if (!p.file) return { ok: false, error: 'no-source-log', message: '未选择日志：请先选择一篇课程日志后再生成' }
       return await withReviewAbort((d) => buildSummary({ file: p.file, force: Boolean(p.force) }, d))
     } catch (err) {
       log(`[summary:build] 异常：${errText(err).slice(0, 160)}`)
@@ -1546,7 +1547,7 @@ function registerReviewIpc(options) {
   safeHandle(ipcMain, 'advice:build', async (_event, payload) => {
     try {
       const p = asObject(payload)
-      if (!p.file) return { ok: false, error: 'no-file' }
+      if (!p.file) return { ok: false, error: 'no-source-log', message: '未选择日志：请先选择一篇课程日志后再生成' }
       return await withReviewAbort((d) => buildAdvice({ file: p.file, force: Boolean(p.force) }, d))
     } catch (err) {
       log(`[advice:build] 异常：${errText(err).slice(0, 160)}`)
@@ -1557,7 +1558,7 @@ function registerReviewIpc(options) {
   safeHandle(ipcMain, 'advice:regenerateQuiz', async (_event, payload) => {
     try {
       const p = asObject(payload)
-      if (!p.file) return { ok: false, error: 'no-file' }
+      if (!p.file) return { ok: false, error: 'no-source-log', message: '未选择日志：请先选择一篇课程日志后再生成' }
       return await withReviewAbort((d) => regenerateQuiz({ file: p.file, count: p.count }, d))
     } catch (err) {
       log(`[advice:regenerateQuiz] 异常：${errText(err).slice(0, 160)}`)

@@ -76,7 +76,45 @@ function fin(job, res) {
   job.done = true
   try { if (job.timer) clearTimeout(job.timer) } catch {}
   try { if (job.signal && job.onAbort) job.signal.removeEventListener('abort', job.onAbort) } catch {}
+  job.onProgress = null
+  // 任务结束：清掉属于本任务的 pending 引擎行，避免迟到的 stderr 行串到下一个任务
+  try { if (Array.isArray(state.pendingEngineLines)) state.pendingEngineLines = [] } catch {}
   job.resolve(res)
+}
+
+// 常驻引擎 stderr 转发：SenseVoice 的「模型就绪 / 加速档位 / 解码音频 / 转写完成」等阶段行只走 stderr，
+// 之前只进 state.lastErr 被吞掉，转码日志卡上看不到任何内置引擎日志（2026-12-26 修复）。
+const ENGINE_LOG_RE = /SenseVoice｜|加速档位|模型就绪|解码音频|转写完成|转写失败|常驻/
+function emitProgress(job, stage, text) {
+  try {
+    if (job && typeof job.onProgress === 'function') job.onProgress(stage || 'transcribe', String(text || '').slice(0, 120))
+  } catch {}
+}
+function handleStderrChunk(d) {
+  state.errBuf = (state.errBuf || '') + String(d || '')
+  const emitLine = (line) => {
+    if (!line || !ENGINE_LOG_RE.test(line)) return
+    if (state.current) { emitProgress(state.current, 'transcribe', line); return }
+    // 任务尚未开始（如启动阶段）：缓存最近若干条，等 pump() 启动任务后补发
+    if (!Array.isArray(state.pendingEngineLines)) state.pendingEngineLines = []
+    state.pendingEngineLines.push(line)
+    if (state.pendingEngineLines.length > 8) state.pendingEngineLines = state.pendingEngineLines.slice(-8)
+  }
+  let idx
+  while ((idx = state.errBuf.indexOf('\n')) >= 0) {
+    const line = state.errBuf.slice(0, idx).trim()
+    state.errBuf = state.errBuf.slice(idx + 1)
+    emitLine(line)
+  }
+  if (state.errBuf.length > 8192) state.errBuf = state.errBuf.slice(-2048)
+}
+// 某些引擎阶段行（如「常驻就绪」「模型就绪」）在子进程 ready/任务开始前到达，此时 state.current 尚为空：
+// 先缓存为待转发行，等 pump() 把任务设为 current 后、或收到 ready 后补发，避免启动阶段日志丢失。
+function flushPendingEngineLines(job) {
+  const q = Array.isArray(state.pendingEngineLines) ? state.pendingEngineLines : []
+  if (!q.length) return
+  state.pendingEngineLines = []
+  for (const line of q) emitProgress(job, 'transcribe', line)
 }
 
 function handleStdoutLine(line) {
@@ -92,6 +130,8 @@ function handleStdoutLine(line) {
     state.current = null
     if (job.signal && job.signal.aborted) fin(job, { ok: false, canceled: true, error: 'canceled' })
     else fin(job, msg)
+    // 本任务已结束：丢弃残留在 errBuf 的半行与未消费的 pending 行，防止串入下一任务
+    try { state.errBuf = ''; if (Array.isArray(state.pendingEngineLines)) state.pendingEngineLines = [] } catch {}
     pump()
     scheduleIdle()
   }
@@ -119,6 +159,7 @@ function spawnWorker(config) {
   state.buf = ''
   state.device = cfg.device || 'auto'
   state.speed = cfg.speed || 'balanced'
+  state.errBuf = ''
   return new Promise((resolve, reject) => {
     let settled = false
     const okTimer = setTimeout(() => { if (!settled) { settled = true; reject(new Error('常驻转写进程就绪超时')) } }, 120000)
@@ -137,7 +178,12 @@ function spawnWorker(config) {
         checkReady()
       }
     })
-    child.stderr.on('data', (d) => { state.lastErr = (state.lastErr + String(d)).slice(-1000) })
+    // 只处理当前子进程的 stderr：旧进程退出前的迟到数据不得写入新进程的 errBuf / 当前任务
+    child.stderr.on('data', (d) => {
+      if (state.proc !== child) return
+      state.lastErr = (state.lastErr + String(d)).slice(-1000)
+      try { handleStderrChunk(d) } catch {}
+    })
     child.on('error', (e) => { clearTimeout(okTimer); if (!settled) { settled = true; reject(e) } failAll(e) })
     child.on('close', (code) => {
       if (!settled) { settled = true; clearTimeout(okTimer); reject(new Error(`常驻转写进程提前退出 code=${code}`)) }
@@ -150,6 +196,7 @@ async function ensureWorker(config) {
   const cfg = config && typeof config === 'object' ? config : readAsrConfig()
   if (state.proc && state.ready && state.device === (cfg.device || 'auto') && state.speed === (cfg.speed || 'balanced')) return state.proc
   if (state.starting) return state.starting
+  state.pendingEngineLines = []
   state.starting = spawnWorker(cfg).then((c) => { state.starting = null; return c }).catch((e) => { state.starting = null; throw e })
   return state.starting
 }
@@ -159,6 +206,7 @@ function pump() {
   const job = state.queue.shift()
   state.current = job
   clearIdle()
+  try { flushPendingEngineLines(job) } catch {}
   try {
     state.proc.stdin.write(JSON.stringify({ media: job.mediaPath, out: job.outPath, language: job.language || 'auto' }) + '\n')
   } catch (e) {
@@ -179,6 +227,7 @@ async function transcribeViaWorker(mediaPath, opts = {}) {
   const job = {
     mediaPath, outPath, language: opts.language || 'auto', done: false,
     signal: opts.signal || null, timer: null,
+    onProgress: typeof opts.onProgress === 'function' ? opts.onProgress : null,
   }
   const promise = new Promise((resolve) => { job.resolve = resolve })
   if (opts.signal) {
@@ -232,4 +281,4 @@ function shutdown(reason) {
   })
 }
 
-module.exports = { transcribeViaWorker, shutdown, _internal: { ensureWorker, state } }
+module.exports = { transcribeViaWorker, shutdown, _internal: { ensureWorker, state, handleStderrChunk, ENGINE_LOG_RE } }

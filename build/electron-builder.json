@@ -22,7 +22,6 @@
   "files": [
     "**/*",
     "assets/**/*",
-    "!**/node_modules/**",
     "!**/*.md",
     "!**/package-lock.json",
     "!**/*.map",
@@ -95,8 +94,20 @@
         ]
       }
     ],
-    "icon": "assets/app.ico"
+    "icon": "assets/app.ico",
+    "signtoolOptions": {
+      "signingHashAlgorithms": ["sha256"],
+      "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+    }
   },
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "qeifb",
+      "repo": "study-buddy",
+      "releaseType": "release"
+    }
+  ],
   "nsis": {
     "language": "2052",
     "oneClick": false,

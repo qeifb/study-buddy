@@ -3216,6 +3216,36 @@ body.drag-over .main::after {
   background: transparent;
 }
 
+/* 2026-12-26：转码日志卡头部——视频名 + 任务来源（解决“最新日志没有视频名、看不出从哪入队”） */
+.media-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  flex: 0 0 auto;
+  padding-bottom: 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.media-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+  color: var(--text);
+}
+
+.media-card-from {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
 .media-step-line {
   display: flex;
   align-items: flex-start;
@@ -9043,4 +9073,146 @@ strong,b{font-weight:var(--fw-strong)}
 .art-ai-revise-status-row .art-ai-revise-status{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
 .art-ai-revise-status-row #art-ai-revise-retry{flex:none;height:28px;min-height:28px;padding:0 10px;font-size:12px;white-space:nowrap}
 .art-ai-revise-status-row #art-ai-revise-retry[hidden]{display:none}
+
+
+/* ===== v1.17.2：转码日志卡三段 + 状态灯 + 阶段内滚动（每阶段最多 10 行） ===== */
+/* 卡片本身不再整体限高滚动：每个阶段各自限高（>10 行才出现阶段滚动条），头部与阶段标题随卡片一起滚动 */
+.media-steps{max-height:none!important;overflow:visible!important;gap:10px!important;overscroll-behavior:auto!important}
+.media-stage{display:flex;flex-direction:column;gap:6px;flex:0 0 auto;border-top:1px solid var(--line);padding-top:8px}
+.media-stage:first-of-type{border-top:0;padding-top:0}
+.media-stage-head{display:flex;align-items:center;gap:8px;font-size:12.5px;line-height:1.5;color:var(--text);flex:0 0 auto}
+.media-stage-title{flex:1 1 auto;min-width:0;color:var(--text)}
+.media-stage-count{flex:none;font-size:11.5px;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.media-stage-lamp{flex:none;width:9px;height:9px;border-radius:50%;display:inline-block;box-sizing:border-box;background:var(--text-faint);position:relative}
+.media-stage-lamp.running{background:var(--accent);animation:sbStageLampBlink 1s ease-in-out infinite}
+.media-stage-lamp.done{background:var(--ok);box-shadow:0 0 0 2px color-mix(in srgb,var(--ok) 24%,transparent);animation:none}
+.media-stage-lamp.failed{background:var(--err);box-shadow:0 0 0 2px color-mix(in srgb,var(--err) 24%,transparent);animation:none}
+.media-stage-lamp.idle{background:var(--line-strong);animation:none}
+@keyframes sbStageLampBlink{0%,100%{opacity:.35;transform:scale(.9)}50%{opacity:1;transform:scale(1.08)}}
+.media-stage-body{display:flex;flex-direction:column;gap:6px;flex:0 0 auto;max-height:none;overflow:visible}
+.media-stage-body.scrollable{overflow-y:auto;overscroll-behavior:auto;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent;padding-right:2px}
+.media-stage-body.scrollable:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 60%,transparent);outline-offset:2px;border-radius:6px}
+.media-stage-body::-webkit-scrollbar{width:6px}
+.media-stage-body::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:3px}
+.media-stage-body::-webkit-scrollbar-track{background:transparent}
+.media-steps[data-finished="1"] .media-stage-body{scrollbar-color:var(--line-strong) transparent}
+
+
+/* ===== v1.17.2：输入区（composer）改版 —— 日志选择[自动]徽章 / 输入框加高 15% / 按钮放大 10% / 间距 +10% / 宽度 +10% / 焦点追光 ===== */
+:root{--composer-btn-scale:1.1;--composer-bar-gap:8.8px;--sidebar-active-bg:color-mix(in srgb,var(--accent) 14%,var(--s1));--composer-fill:color-mix(in srgb,var(--sidebar-active-bg) 50%,#000);--composer-fill-deep:color-mix(in srgb,var(--composer-fill) 72%,#000)}
+/* 输入框整体加高 15%：基线 .composer 高 117px → 目标 134.55px；textarea min-height 55→69、max-height 198→228（+15%），配合按钮放大后的 bar 高 37.4px 得 134.4px */
+.composer textarea{min-height:69px;max-height:228px}
+/* 按钮整体放大 10%（宽高/字号/内边距按 1.1 缩放；选择框随宿主 flex-basis 同步加宽 10%） */
+.composer-bar{gap:var(--composer-bar-gap)!important}
+.composer-bar .composer-quiet.chip{height:34px;min-height:34px;padding:0 11px;font-size:14.3px;gap:6.6px}
+.composer-bar #btn-composer-plus{width:33px;height:33px;margin-right:2.2px}
+.composer-bar #btn-send{width:37.4px;height:37.4px}
+.composer-bar #btn-send > .ico svg,.composer-bar #btn-send > svg{width:18.7px;height:18.7px}
+/* 日志选择框：移到导入视频旁；宽度 200→220px（+10%），max-width 210→231px */
+#composer-course-host{flex:0 0 220px!important;min-width:165px!important;max-width:231px!important;margin:0!important}
+#composer-course-host .course-pick{height:34px!important;padding:0 8.8px!important;font-size:14.3px!important;gap:6px!important}
+#composer-course-host .cp-input{height:32px!important;font-size:14.3px!important;padding:0 4px!important;flex:1 1 auto;min-width:0}
+#composer-course-host .cp-input::placeholder{color:var(--text-dim);opacity:1}
+/* [自动] 小图标标签：字体清晰（14px/500、高对比浅蓝字），不再用低对比灰字 */
+.cp-auto-badge{flex:none;display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 7px;border-radius:999px;border:1px solid color-mix(in srgb,var(--accent) 46%,var(--line));background:color-mix(in srgb,var(--accent) 18%,var(--s1));color:var(--accent-text-2);font-size:13px;line-height:1;font-weight:500;letter-spacing:.2px;white-space:nowrap;box-sizing:border-box}
+.cp-auto-badge .ico{display:inline-flex;align-items:center;color:var(--accent-text-2)}
+.cp-auto-badge .ico svg{width:12px;height:12px}
+.course-pick.picked .cp-auto-badge{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));color:var(--accent-text-2)}
+/* 焦点追光：靠近 → 左下到右上 0.5s 蓝色渐变填充 → 完成后整体悬浮放大 5% */
+.composer-bar > .icon-btn,.composer-bar > .chip,.composer-bar > .send,#composer-course-host .course-pick{position:relative!important;overflow:hidden!important;isolation:isolate;z-index:0;transition:transform .18s cubic-bezier(.22,1,.36,1),background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease}
+.composer-bar > .icon-btn::before,.composer-bar > .chip::before,.composer-bar > .send::before,#composer-course-host .course-pick::before{content:'';position:absolute;inset:-40% -25%;z-index:-1;pointer-events:none;background:linear-gradient(45deg,var(--composer-fill-deep) 0%,var(--composer-fill) 55%,color-mix(in srgb,var(--composer-fill) 80%,var(--accent) 20%) 100%);transform:translate3d(-118%,118%,0);opacity:0}
+.composer-bar > .icon-btn.is-lit::before,.composer-bar > .chip.is-lit::before,.composer-bar > .send.is-lit::before,#composer-course-host .course-pick.is-lit::before{animation:sbComposerFocusFill .5s cubic-bezier(.22,.8,.36,1) forwards}
+@keyframes sbComposerFocusFill{0%{transform:translate3d(-118%,118%,0);opacity:1}100%{transform:translate3d(0,0,0);opacity:1}}
+/* 浅色主题（复查中#7）：浅色下向 #000 混色会变灰蓝且白字对比度不足，改用深蓝渐变保证「蓝色渐变填充」与白字对比度 ≥4.5:1 */
+:root[data-theme="light"]{--composer-fill:#2340c9;--composer-fill-deep:#122a8f}
+.composer-bar > .icon-btn.is-lit,.composer-bar > .chip.is-lit,.composer-bar > .send.is-lit,#composer-course-host .course-pick.is-lit{transform:scale(1.05);animation:sbComposerHoverBoost .5s cubic-bezier(.22,.8,.36,1) forwards;color:#fff;border-color:transparent}
+@keyframes sbComposerHoverBoost{0%{transform:scale(1)}99.9%{transform:scale(1.05)}100%{transform:scale(1.05)}}
+.composer-bar > .chip.is-lit{background:transparent;border-color:transparent}
+.composer-bar > .chip.is-lit .ico,.composer-bar > .chip.is-lit i,.composer-bar > .chip.is-lit [data-ico]{color:#fff}
+.composer-bar > .send.is-lit{background:transparent;box-shadow:none;color:#fff}
+.composer-bar > .send.is-lit[disabled]{color:#fff;box-shadow:none}
+.composer-bar > .icon-btn.is-lit{background:transparent;color:#fff}
+/* v1.17.2（复查中#8）：日志选择框不能 overflow:hidden——其内部 .cp-pop 下拉浮层需向上弹出，不能被裁剪；单独用 overflow:visible + inset:0 的圆角伪元素做填充动画 */
+#composer-course-host .course-pick{overflow:visible!important}
+#composer-course-host .course-pick::before{inset:0!important;border-radius:inherit}
+#composer-course-host .course-pick.is-lit{background:transparent;color:#fff}
+#composer-course-host .course-pick.is-lit .cp-input{color:#fff}
+#composer-course-host .course-pick.is-lit .cp-input::placeholder{color:rgba(255,255,255,.86)}
+#composer-course-host .course-pick.is-lit .cp-auto-badge{color:#fff;border-color:rgba(255,255,255,.6);background:rgba(255,255,255,.16)}
+#composer-course-host .course-pick.is-lit .cp-auto-badge .ico{color:#fff}
+.composer-bar > .icon-btn.is-lit:hover,.composer-bar > .chip.is-lit:hover,.composer-bar > .send.is-lit:hover,#composer-course-host .course-pick.is-lit:hover{transform:scale(1.05)}
+@media (prefers-reduced-motion: reduce){.composer-bar > .icon-btn.is-lit::before,.composer-bar > .chip.is-lit::before,.composer-bar > .send.is-lit::before,#composer-course-host .course-pick.is-lit::before{animation:none;transform:none;opacity:1}.composer-bar > .icon-btn.is-lit,.composer-bar > .chip.is-lit,.composer-bar > .send.is-lit,#composer-course-host .course-pick.is-lit{animation:none;transform:scale(1.05)}}
+
+
+/* ===== v1.17.2：抽屉类弹层（设置 / 学习工具 data-drawer）清除打开时的黑色遮罩边框：遮罩透明，只保留面板自身滑入 ===== */
+body.sidepanel .modal-mask[data-drawer]:not([hidden]),
+body.settings-drawer #modal-settings:not([hidden]){background:transparent!important}
+body.sidepanel .modal-mask[data-drawer]:not([hidden]) .modal.wide{box-shadow:var(--shadow-modal)}
+
+
+/* ===== v1.17.2：思维导图「适应画布宽度」文字按钮（字号设置旁，水平对齐）+ 节点文本左对齐 ===== */
+.ol-text-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;margin-left:2px;border:1px solid var(--line-strong);border-radius:7px;background:var(--s2);color:var(--text);font:inherit;font-size:13px;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color .15s ease,border-color .15s ease,color .15s ease,transform .12s ease}
+.ol-text-btn:hover{background:var(--hover);border-color:var(--accent);color:var(--accent-text-2)}
+.ol-text-btn:active{transform:scale(.97)}
+.ol-text-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ol-tool{display:inline-flex;align-items:center;gap:6px}
+.me-host .me-tpc,.me-host .me-tpc .text,.me-host .me-tpc *{text-align:left}
+
+
+/* ===== v1.17.2（按用户 03:05 修正）：文字样式优化只在「课程总结」生效——字号向学习建议看齐；全应用其它字号保持 v1.17.1 原样；主题名蓝色与自测题「重新生成」按钮保留 ===== */
+/* 主题名蓝色（知识框架 / 核心概念 / 老师强调 / 易错点 / 自测题 / 易错点·易混淆 / 复习路线）：只改颜色，不改字号 */
+.rv-sec-title{color:var(--accent-text)}
+/* 课程总结面板（#summary-pane）向学习建议（#advice-pane 既有规则）看齐字号与行高 */
+#summary-pane .rv-card{padding:14px 16px;margin-bottom:12px}
+#summary-pane .rv-headline{font-size:16px;line-height:1.6}
+#summary-pane .rv-meta{font-size:13px;line-height:1.7}
+#summary-pane .rv-sec-title{font-size:13.5px;margin-bottom:8px;color:var(--accent-text)}
+#summary-pane .rv-list{gap:9px}
+#summary-pane .rv-item{font-size:15px;line-height:1.75}
+#summary-pane .rv-item.col{gap:4px}
+#summary-pane .rv-term{font-size:15px;line-height:1.75}
+#summary-pane .rv-fix,#summary-pane .rv-answer,#summary-pane .rv-text,#summary-pane .rv-q{font-size:15px;line-height:1.75}
+#summary-pane .rv-sec{font-size:12px}
+#summary-pane .rv-level{font-size:12.5px;padding:2px 9px}
+/* 学习建议主题名保持原字号，仅蓝色 */
+#advice-pane .rv-sec-title{color:var(--accent-text)}
+/* 自测题主题名旁的文字按钮「重新生成」 */
+.rv-sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.rv-sec-head .rv-sec-title{margin-bottom:0}
+.rv-sec-action{flex:none;display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 12px;border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--accent) 12%,var(--s2));color:var(--accent-text);font:inherit;font-size:13.5px;font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color .15s ease,border-color .15s ease,transform .12s ease}
+.rv-sec-action:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 22%,var(--s2));border-color:var(--accent);color:var(--accent-text-2)}
+.rv-sec-action:active:not(:disabled){transform:scale(.97)}
+.rv-sec-action:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.rv-sec-action:disabled{opacity:.6;cursor:default}
+
+/* ===== v1.17.2：四专家表单改版（仅「生成要点」改为动态 + 行；其余字段恢复原设计）+ 未选日志提示「未选择日志」+ 日志选择框加宽 10% ===== */
+/* 生成要点(可选)：动态 + 行（字段占满整行，其它字段沿用原 .expert-form grid 多列布局与 12.5/13px 原字号） */
+.expert-points-field{grid-column:1 / -1;display:flex;flex-direction:column;gap:8px}
+.expert-points-label{display:block;font-size:12.5px;color:var(--text-dim);margin-bottom:0}
+.expert-points{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.ep-rows{display:flex;flex-direction:column;gap:8px;width:100%}
+.ep-row{display:flex;align-items:center;gap:6px;width:100%}
+.ep-input{flex:1 1 auto;min-width:0;width:100%;height:36px;line-height:34px;padding:0 11px;border:1px solid var(--line);border-radius:var(--sq-md);background:var(--s2);color:var(--text);font:inherit;font-size:13px;box-sizing:border-box}
+.ep-input:focus{outline:none;border-color:var(--accent)}
+.ep-row-del{flex:none;width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--s2);color:var(--text-dim);font-size:17px;line-height:1;cursor:pointer}
+.ep-row-del:hover{border-color:var(--err);color:var(--err);background:color-mix(in srgb,var(--err) 10%,var(--s2))}
+.ep-add{flex:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:1px dashed color-mix(in srgb,var(--accent) 55%,var(--line));border-radius:9px;background:color-mix(in srgb,var(--accent) 10%,var(--s2));color:var(--accent-text);font-size:21px;line-height:1;cursor:pointer;transition:background-color .15s ease,border-color .15s ease,transform .12s ease}
+.ep-add:hover{background:color-mix(in srgb,var(--accent) 20%,var(--s2));border-color:var(--accent)}
+.ep-add:active{transform:scale(.96)}
+/* 日志选择框宽度 +10%：专家素材来源条与复盘视图选择框 */
+#expert-source-bar{width:110%;max-width:100%}
+#expert-source-bar .field{flex:1 1 110%}
+#expert-review .outline-pick .field{flex:1 1 110%}
+#expert-review .outline-pick select{width:110%}
+/* 未选择日志时选择框显示占位提示「未选择日志」（浅色字，提醒用户尚未选择） */
+#expert-source-select.is-empty,#outline-select.is-empty{color:var(--text-faint)}
+
+/* ===== v1.17.2（03:05 修正）：思维导图扩展要点图标 UI（星芒图标 + 文本；与主内容同左对齐/同宽/同公式） ===== */
+.me-host .me-tpc[data-ext="1"] .ext-badge{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-right:5px;vertical-align:-2px;flex:none;border-radius:50%;background:color-mix(in srgb,currentColor 16%,transparent);border:1px solid color-mix(in srgb,currentColor 42%,transparent);box-sizing:border-box}
+.me-host .me-tpc[data-ext="1"] .ext-badge .ext-badge-svg{display:block;width:10px;height:10px;color:inherit}
+.me-host .me-tpc[data-ext="1"] .ext-text{display:inline}
+/* 扩展内容与主内容同一套排版限制：同 padding/圆角/字号档/行高/最大宽度（不因扩展再单独放大字号或另设宽度；颜色仍按扩展配色变量区分） */
+.me-host .me-tpc[data-ext="1"]{font-size:var(--me-font-size,13px);font-family:var(--me-font,inherit);padding:6px 10px;border-radius:var(--sq-md);line-height:1.55;text-align:left;white-space:normal;word-break:break-word;overflow-wrap:anywhere}
+.me-host .me-tpc[data-ext="1"] *{font-family:inherit;font-size:inherit}
+.mm-svg .ext-item .ext-badge-svg{vertical-align:-1px;margin-right:4px;color:inherit}
 
