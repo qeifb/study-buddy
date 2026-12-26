@@ -20,7 +20,7 @@
 
 1. 双击安装包，按向导选择安装位置（默认安装到当前用户目录，不需要管理员权限）。
 2. 安装完成后，桌面和开始菜单会出现 **学伴答疑** 快捷方式。
-3. 安装包未做商业代码签名，Windows 若弹出「已保护你的电脑」提示：点 **更多信息 → 仍要运行** 即可。
+3. 本项目的 Windows 安装包由 GitHub Actions 从本仓库源码构建，代码签名由 SignPath Foundation 提供（见下文「Code signing policy」；目前正在申请中，审核通过前发布的安装包尚未签名）。若 Windows 弹出「已保护你的电脑」提示，点 **更多信息 → 仍要运行** 即可。
 4. 首次使用请按下方「首次使用」配置模型与系统环境（转写环境、语音模型、下载引擎都在首次使用时联网下载）。
 
 > 安装包只包含应用本体与脚本，**不内置** Python 转写环境、语音识别模型、yt-dlp / ffmpeg 等大体积组件 —— 这样安装包才能控制在 100 MB 左右，其余组件在应用内「配置系统环境」一键按需下载。
@@ -29,8 +29,20 @@
 
 安装目录下的 `resources\extension` 文件夹（默认在 `%LOCALAPPDATA%\Programs\StudyBuddy\resources\extension`），也可以直接使用本仓库的 [`extension/`](extension) 目录。安装方法见下文「浏览器扩展（网页助手）」。
 
----
+## Code signing policy（代码签名政策）
 
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **团队角色**（代码签名团队即本项目的开发与维护团队）：
+  - Committers and reviewers（提交者与审查者）：[qeifb](https://github.com/qeifb)（仓库所有者）
+  - Approvers（签名批准者）：[qeifb](https://github.com/qeifb)
+- 只对从本仓库源码经 GitHub Actions 构建的 Windows 安装包（`StudyBuddy-*-setup.exe`）申请签名，不代签任何第三方二进制。
+- 每次发布签名都需项目维护者本人在 SignPath 中批准。
+- 当前状态：正在申请 SignPath Foundation 的免费代码签名；审核通过前发布的安装包尚未签名，审核通过后由 GitHub Actions 构建的安装包将使用 SignPath Foundation 证书签名。
+
+隐私政策见下文「数据存放与隐私」：This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it（AI 请求只发送到用户自行配置的模型服务商；不收集遥测数据）。
+
+---
 ## 首次使用（五步）
 
 1. **配置对话模型**
@@ -165,6 +177,8 @@ docs/           使用说明、更新日志
 ```
 
 打包相关说明：`build/electron-builder.json` 负责 NSIS 安装包配置；安装包不内置大体积运行时（见 `app/build-hooks/after-pack.cjs` 的精简策略），首次使用时由「配置系统环境」按需下载。
+
+CI 构建：`.github/workflows/build-windows.yml` 在 `windows-latest` 上从源码执行 `npm ci` 与 `npm run dist` 产出安装包；在仓库 Variables 配置 `SIGNPATH_ORGANIZATION_ID` / `SIGNPATH_PROJECT_SLUG` / `SIGNPATH_SIGNING_POLICY_SLUG` 并在 Secrets 配置 `SIGNPATH_API_TOKEN` 后，同一工作流会自动向 SignPath Foundation 提交签名请求。未配置时只产出未签名安装包。
 
 ---
 
