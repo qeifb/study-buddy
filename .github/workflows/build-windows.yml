@@ -1,0 +1,86 @@
+name: Build Windows (unsigned + SignPath)
+
+# 从源码构建 Windows 安装包；配置好 SignPath 仓库变量后自动提交签名请求。
+# 需要仓库 Variables：SIGNPATH_ORGANIZATION_ID / SIGNPATH_PROJECT_SLUG / SIGNPATH_SIGNING_POLICY_SLUG
+# 需要仓库 Secrets：SIGNPATH_API_TOKEN（SignPath REST API Token，具备提交签名请求权限）
+# 未配置 SignPath 时只产出未签名安装包（仍成功）。
+# 仅手动触发（workflow_dispatch），避免与现有 Release 工作流在 v* tag 上重复运行。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install app dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+
+      - name: Build Windows installer (unsigned)
+        working-directory: app
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Upload unsigned artifact
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: StudyBuddy-unsigned-installer
+          path: |
+            dist/StudyBuddy-*-setup.exe
+            dist/StudyBuddy-*-setup.exe.blockmap
+            dist/latest.yml
+          if-no-files-found: error
+
+      - name: Check SignPath configuration
+        id: signpath_config
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          if ($env:SIGNPATH_API_TOKEN -and $env:SIGNPATH_ORGANIZATION_ID -and $env:SIGNPATH_PROJECT_SLUG -and $env:SIGNPATH_SIGNING_POLICY_SLUG) {
+            'configured=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            'configured=false' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Submit signing request to SignPath
+        id: signpath
+        if: steps.signpath_config.outputs.configured == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-signed
+
+      - name: Upload signed artifact
+        if: steps.signpath.outputs.signing-request-id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: StudyBuddy-signed-installer
+          path: dist-signed/**
+          if-no-files-found: error
+
